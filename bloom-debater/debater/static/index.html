@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLOOM Debater</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e3e1da;
+    --accent: #1f5c4a; --accent-soft: #e3efe9; --warn: #9a5b00; --warn-soft: #fbf0dd; --bad: #a33a2b;
+    --pro: #1f5c4a; --con: #7a2e4e; --radius: 10px;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; color: var(--ink);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a19a; --line: #33322f;
+            --accent: #6fc2a5; --accent-soft: #20332c; --warn: #e3a64a; --warn-soft: #36291a; --bad: #e07a6a;
+            --pro: #6fc2a5; --con: #d88aac; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); }
+  header { display: flex; gap: 12px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0 12px 0 0; letter-spacing: -0.01em; }
+  header h1 small { color: var(--muted); font-weight: 400; }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input[type=text], select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  #motion { flex: 1; min-width: 280px; }
+  button { background: var(--accent); color: var(--panel); border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .45; cursor: default; }
+  label.check { color: var(--muted); font-size: 13px; display: flex; gap: 5px; align-items: center; }
+  main { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(380px, 1.35fr) minmax(320px, 1fr); gap: 14px; padding: 14px 20px; height: calc(100vh - 64px); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; padding: 12px 14px 8px; display: flex; justify-content: space-between; align-items: center; }
+  .scroll { overflow-y: auto; padding: 0 14px 14px; flex: 1; }
+  .log { font-size: 12.5px; color: var(--muted); height: 200px; overflow-y: auto; padding: 6px 14px; border-top: 1px solid var(--line); font-family: ui-monospace, Menlo, monospace; }
+  .log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log .detail { opacity: .7; } .log:not(.all) .detail { display: none; }
+  .loghead { display: flex; justify-content: space-between; padding: 6px 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  .loghead a { color: var(--accent); }
+  textarea { width: 100%; min-height: 150px; resize: vertical; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .speech { border-top: 1px solid var(--line); padding: 12px 0; }
+  .speech h3 { font-size: 13px; margin: 0 0 6px; display: flex; gap: 8px; align-items: center; }
+  .side { font-size: 11px; padding: 1px 7px; border-radius: 99px; color: var(--panel); font-weight: 700; text-transform: uppercase; }
+  .side.pro { background: var(--pro); } .side.con { background: var(--con); }
+  .para { margin: 0 0 9px; }
+  .para .how { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  sup.c { color: var(--accent); cursor: help; font-weight: 600; }
+  .sources { font-size: 12.5px; color: var(--muted); padding-left: 18px; margin: 6px 0 0; }
+  .sources a { color: var(--accent); }
+  .slot { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; transition: transform .25s, border-color .25s; }
+  .slot.top { border-color: var(--accent); }
+  .slot.busy { border-style: dashed; border-color: var(--warn); }
+  .slot.spoken { opacity: .45; }
+  .slot .head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+  .slot .meta { font-size: 11.5px; color: var(--muted); }
+  .slot .text { font-size: 13px; margin-top: 5px; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .slot.open .text { -webkit-line-clamp: unset; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+  .tag { font-size: 10.5px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .flow { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .flow td, .flow th { border: 1px solid var(--line); padding: 5px 7px; vertical-align: top; text-align: left; }
+  .flow th { font-weight: 600; color: var(--muted); font-size: 11.5px; }
+  .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+  .status { font-size: 12.5px; color: var(--muted); }
+  .status.ready { color: var(--accent); } .status.failed { color: var(--bad); }
+  @media (max-width: 1080px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    section { max-height: 75vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>BLOOM Debater <small>after IBM Project Debater</small></h1>
+  <input id="motion" type="text" value="We should subsidize preschool" aria-label="Motion">
+  <select id="side" aria-label="Side"><option value="pro">Argue for</option><option value="con">Argue against</option></select>
+  <label class="check"><input type="checkbox" id="scythe"> Scythe cards</label>
+  <button id="start">Prepare</button>
+  <span id="status" class="status">BLOOM, retrieval and stance models run locally.</span>
+</header>
+<main>
+  <section>
+    <h2>Your side of the debate</h2>
+    <div class="scroll">
+      <p class="hint">Type your speech here. As you type, the drafts queue re-ranks: frontlines that answer what you're saying rise.</p>
+      <textarea id="yours" placeholder="Your speech…"></textarea>
+      <div class="row">
+        <button id="answer" disabled>Rebut my speech</button>
+        <button class="ghost" id="aiOpp" disabled>AI opponent speaks</button>
+      </div>
+      <h2 style="padding:10px 0 6px;display:block">Flow</h2>
+      <div id="flow" class="empty">The flow sheet fills in as speeches are given.</div>
+    </div>
+    <div class="loghead"><label class="check"><input type="checkbox" id="allLog"> Log every card and draft</label>
+      <a id="traceLink" target="_blank" hidden>Full trace</a></div>
+    <div class="log" id="log"></div>
+  </section>
+  <section>
+    <h2>Speaking head <span><label class="check"><input type="checkbox" id="aloud"> Read aloud</label></span></h2>
+    <div class="scroll">
+      <div class="row">
+        <button id="opening" disabled>Opening</button>
+        <button id="closing" disabled class="ghost">Closing</button>
+        <button id="toScythe" class="ghost" disabled>Save to Scythe</button>
+      </div>
+      <div id="speeches"><p class="empty">Prepare a motion, then ask for the opening speech.</p></div>
+    </div>
+  </section>
+  <section>
+    <h2>Drafts queue <span id="busy" class="tag warn" hidden>drafting</span></h2>
+    <div class="scroll" id="slots"><p class="empty">Drafts appear here while BLOOM writes them. The top draft is what the head would say now.</p></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const openSlots = new Set();
+let sid = null, slots = {}, es = null, lastOpp = "";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function log(msg, detail = false) {
+  const box = $("log"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  const d = document.createElement("div"); d.textContent = msg; d.title = msg; if (detail) d.className = "detail";
+  box.appendChild(d); while (box.children.length > 3000) box.firstChild.remove();
+  if (atEnd) box.scrollTop = 1e9;
+}
+$("allLog").onchange = () => { $("log").classList.toggle("all", $("allLog").checked); $("log").scrollTop = 1e9; };
+function setStatus(text, cls = "") { $("status").textContent = text; $("status").className = "status " + cls; }
+function enable(on) { for (const id of ["opening", "closing", "answer", "aiOpp"]) $(id).disabled = !on; }
+
+$("start").onclick = async () => {
+  enable(false); slots = {}; renderSlots(); $("speeches").innerHTML = ""; $("log").innerHTML = ""; $("flow").innerHTML = "";
+  setStatus("Preparing: searching, mining, building the argument graph…");
+  const r = await fetch("/api/debates", {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({motion: $("motion").value, side: $("side").value, use_scythe: $("scythe").checked})});
+  if (!r.ok) { setStatus("Could not start: " + (await r.text()), "failed"); return; }
+  sid = (await r.json()).id;
+  $("traceLink").href = `/api/debates/${sid}/trace?markdown=true`; $("traceLink").hidden = false;
+  if (es) es.close();
+  es = new EventSource(`/api/debates/${sid}/events`);
+  es.onopen = () => { $("log").innerHTML = ""; };        // the server replays the log on every (re)connect
+  es.onmessage = m => handle(JSON.parse(m.data));
+};
+
+function handle(e) {
+  if (e.event === "log") log(e.message);
+  else if (e.event === "trace") log(e.message, true);
+  else if (e.event === "status") {
+    if (e.status === "ready") {
+      enable(true); $("toScythe").disabled = !$("scythe").checked;
+      const t = e.timings; setStatus(`Ready. Prep took ${Math.round(Object.values(t).reduce((a, b) => a + b, 0))} s; BLOOM keeps drafting in the background.`, "ready");
+      log(`Graph: ${e.graph.claims} claims, ${e.graph.concepts.length}+ concepts, ${e.graph.effects.length} effect links`);
+    } else setStatus("Preparation failed: " + e.error, "failed");
+  } else if (e.event === "slot" || e.event === "draft") { if (e.who !== "them") { slots[e.slot.id] = e.slot; renderSlots(); } }
+  else if (e.event === "drafting") { if (e.who !== "them") { $("busy").hidden = false; $("busy").textContent = "drafting " + e.slot; markBusy(e.slot); } }
+  else if (e.event === "spoken") { if (slots[e.slot]) { slots[e.slot].spoken = true; renderSlots(); } }
+  else if (e.event === "speech") { addSpeech(e.speech); refresh(); }
+}
+
+function toggleSlot(el) { el.classList.toggle("open") ? openSlots.add(el.dataset.id) : openSlots.delete(el.dataset.id); }
+function markBusy(id) { document.querySelectorAll(".slot").forEach(el => el.classList.toggle("busy", el.dataset.id === id)); }
+
+function renderSlots() {
+  const list = Object.values(slots).sort((a, b) => (a.spoken - b.spoken) || (b.salience - a.salience));
+  if (!list.length) { $("slots").innerHTML = '<p class="empty">No drafts yet.</p>'; return; }
+  const max = Math.max(...list.map(s => s.salience), 0.01);
+  $("slots").innerHTML = list.map((s, i) => {
+    const b = s.best, c = b ? b.checks : {};
+    const tags = [s.kind === "case" ? "our case" : (s.answer_kind || "").replace("_", " "),
+                  b ? `${b.method} v${b.version}/${s.versions}` : "no draft yet"];
+    const warn = s.held ? `<span class="tag warn" title="${esc(s.held)}">held</span>` : "";
+    const checks = b && b.method === "bloom" ? `stance ${c.stance ?? "–"} · grounded ${c.grounded ?? "n/a"}${c.refutes_claim !== undefined ? " · refutes " + c.refutes_claim : ""}` : "";
+    return `<div class="slot ${i === 0 && !s.spoken ? "top" : ""} ${s.spoken ? "spoken" : ""} ${openSlots.has(s.id) ? "open" : ""}" data-id="${esc(s.id)}" onclick="toggleSlot(this)">
+      <div class="head"><span>${esc(s.label)}</span><span>${tags.map(t => `<span class="tag">${esc(t)}</span>`).join(" ")} ${warn}</span></div>
+      <div class="meta">${s.kind === "answer" ? "answers: " + esc(s.target.slice(0, 110)) : ""} ${checks ? "· " + checks : ""}</div>
+      ${b ? `<div class="text">${esc(b.text)}</div>` : ""}
+      <div class="bar"><i style="width:${Math.round(100 * s.salience / max)}%"></i></div></div>`;
+  }).join("");
+}
+
+function cites(text) { return esc(text).replace(/\[(\d+)\]/g, '<sup class="c">[$1]</sup>'); }
+
+const shown = new Set();
+function addSpeech(sp) {
+  const key = sid + sp.who + sp.kind + sp.text.length; if (shown.has(key)) return; shown.add(key);
+  if ($("speeches").querySelector(".empty")) $("speeches").innerHTML = "";
+  const side = sp.side, el = document.createElement("div"); el.className = "speech";
+  el.innerHTML = `<h3><span class="side ${side}">${side}</span> ${sp.who === "them" ? "AI opponent · " : ""}${esc(sp.kind)} · ${sp.words} words · ${sp.seconds}s</h3>` +
+    sp.paragraphs.map(p => `<p class="para">${cites(p.text)}<span class="how">${esc(p.method)}</span></p>`).join("") +
+    (sp.sources.length ? `<ol class="sources">${sp.sources.map(s => `<li value="${s.n}"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>: ${esc(s.text.slice(0, 140))}</li>`).join("")}</ol>` : "");
+  $("speeches").prepend(el);
+  if ($("aloud").checked && sp.who === "us" && "speechSynthesis" in window) {
+    speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(sp.text.replace(/\[\d+\]/g, "")));
+  }
+  if (sp.who === "them") { lastOpp = sp.text; $("yours").value = sp.text; probe(); }
+}
+
+async function speak(speech, who = "us", opponent_text = "") {
+  enable(false); setStatus(`The ${who === "us" ? "speaking head" : "AI opponent"} is preparing the ${speech}…`);
+  const r = await fetch(`/api/debates/${sid}/speak`, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({speech, who, opponent_text})});
+  enable(true);
+  if (!r.ok) { setStatus("Failed: " + (await r.text()), "failed"); return null; }
+  setStatus("Ready.", "ready");
+  return r.json();
+}
+$("opening").onclick = () => speak("opening");
+$("closing").onclick = () => speak("closing");
+$("answer").onclick = () => speak("rebuttal", "us", $("yours").value);
+$("aiOpp").onclick = async () => { await speak("opening", "them"); };
+$("toScythe").onclick = async () => {
+  const r = await fetch(`/api/debates/${sid}/scythe-case`, {method: "POST"});
+  setStatus(r.ok ? "Saved to Scythe as a case." : "Scythe: " + (await r.text()), r.ok ? "ready" : "failed");
+};
+
+let timer = null;
+$("yours").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(probe, 600); });
+async function probe() {
+  if (!sid) return;
+  const r = await fetch(`/api/debates/${sid}/probe`, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({text: $("yours").value})});
+  if (r.ok) { for (const s of (await r.json()).slots) slots[s.id] = s; await refresh(); }
+}
+async function refresh() {
+  if (!sid) return;
+  const st = await (await fetch(`/api/debates/${sid}`)).json();
+  for (const s of st.slots) slots[s.id] = s;
+  renderSlots(); markBusy(st.busy); $("busy").hidden = !st.busy;
+  renderFlow(st.flow);
+}
+function renderFlow(flow) {
+  if (!flow.length) return;
+  $("flow").className = "";
+  $("flow").innerHTML = `<table class="flow"><tr><th>Speech</th><th>Points / their claims</th><th>Our answers</th></tr>` + flow.map(f =>
+    f.speech === "opening"
+      ? `<tr><td>${esc(f.side)} opening</td><td>${f.points.map(esc).join("<br>")}</td><td></td></tr>`
+      : f.answered.map(a => `<tr><td>${esc(f.side)} rebuttal</td><td>${esc(a.claim)}</td><td>${a.answers.map(x => `<b>${esc(x.kind.replace("_", " "))}</b>: ${esc(x.text.slice(0, 120))}…`).join("<br>")}</td></tr>`).join("")
+  ).join("") + "</table>";
+}
+setInterval(() => { if (sid) refresh(); }, 4000);
+</script>
+</body>
+</html>

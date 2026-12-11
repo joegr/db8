@@ -1,0 +1,47 @@
+{
+ "calibration": {
+  "n": 60,
+  "spearman_speech": 0.6840293648319044,
+  "p": 1.6954650202129404e-09,
+  "spearman_source_means": 0.8285714285714287,
+  "by_source": {
+   "Human expert": {
+    "human": 4.133333333333334,
+    "judge": 3.8
+   },
+   "Project Debater": {
+    "human": 4.073333333333333,
+    "judge": 3.3
+   },
+   "Arg-Human2": {
+    "human": 3.8133333333333335,
+    "judge": 3
+   },
+   "Arg-GPT2": {
+    "human": 3.3333333333333335,
+    "judge": 1.8
+   },
+   "Speech-GPT2": {
+    "human": 3.6066666666666665,
+    "judge": 2.5
+   },
+   "Summit": {
+    "human": 3.026666666666667,
+    "judge": 2.7
+   }
+  }
+ },
+ "opening": {
+  "bloom_alone": 3.12,
+  "gpt2": 2.25,
+  "human_expert": 4,
+  "ours": 3.25,
+  "project_debater": 3.5,
+  "n_motions": 8
+ },
+ "rebuttal": {
+  "bloom_alone": 3,
+  "ours": 3,
+  "n_motions": 4
+ }
+}

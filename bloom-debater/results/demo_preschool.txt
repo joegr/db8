@@ -1,0 +1,133 @@
+  · [motion] Motion 'We should subsidize preschool': action 'subsidize', concept 'preschool', contrast 'cut funding for preschool', 7 queries
+  · [retrieve] Wikipedia 'We should subsidize preschool' → Project Debater, Open to Debate, Markus Allard, Democratic Party (United States)…
+  · [retrieve] Wikipedia 'preschool' → Preschool, Preschool (film), McMartin preschool trial, Preschool (disambiguation)…
+  · [retrieve] Wikipedia 'preschool effects study' → Preschool, HighScope, McMartin preschool trial, Universal preschool…
+  · [retrieve] Wikipedia 'preschool criticism controversy' → Criticism of Skydance Corporation, Family Guy controversies, Caillou, Attention deficit hyperactivity disorder controversies…
+  · [retrieve] Wikipedia 'preschool policy economic impact' → Preschool, Universal preschool, Economic policy of the Biden administration, W. Steven Barnett…
+  · [retrieve] Wikipedia 'subsidize preschool' → Preschool, Universal child care, Preschool in Singapore, Project Debater…
+  · [retrieve] Wikipedia 'cut funding for preschool' → McMartin preschool trial, Education in Australia, ABC Kids (Australia), Blueprint for Maryland's Future…
+  · Read 16 articles: 1989 candidate sentences
+  · [retrieve] Corpus: 1989 Wikipedia sentences, 0 Scythe cards
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'sentence-transformers/all-MiniLM-L6-v2'.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 10129.98it/s]
+  · [retrieve] Hybrid retrieval (BM25 + embeddings, RRF) kept 400 of 1989
+  · [retrieve] 120 crowd-argument leads from topics: Homeschooling should be banned, We should abandon the use of school uniform, We should ban the use of child actors, We should subsidize Wikipedia, We should subsidize space exploration…
+  · [mine] Scoring 520 candidates for stance, quality and evidence
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 9015.50it/s]
+Loading weights:   0%|          | 0/105 [00:00<?, ?it/s]Loading weights: 100%|██████████| 105/105 [00:00<00:00, 10220.99it/s]
+  · [mine] Mined: 146 pro, 34 con, 301 off-topic, 39 unclear (23.8s)
+  · [graph] Argument graph: 219 claims, 796 concepts, 55 effect links, 257 supports, 72 contradicts
+  · [case] Case point 1: we should subsidize preschool programs because (4 arguments, 4 pieces of evidence)
+  · [case] Case point 2: preschool programs provide long-term economic benefits (4 arguments, 4 pieces of evidence)
+  · [case] Case point 3: preschool is essential for the intellectual development of young children (7 arguments, 4 pieces of evidence)
+  · [frontlines] 6 likely opposing positions; motion concept in graph: 'preschool'
+  · [frontlines] They may argue: A study by UC Berkeley and Stanford University on 14,000… (strength 6.77, 3 claims, 3 counter-evidence, 0 turn evidence)
+  · [frontlines] They may argue: It is not fair to give some people money to… (strength 5.51, 7 claims, 3 counter-evidence, 0 turn evidence)
+  · [frontlines] They may argue: No one should be subsidized for having children as it… (strength 4.05, 3 claims, 3 counter-evidence, 0 turn evidence)
+  · [frontlines] They may argue: Research has also shown that the home environment has a… (strength 2.05, 1 claims, 0 counter-evidence, 0 turn evidence)
+  · [frontlines] They may argue: Whilst it is great that more dads stay at home… (strength 1.31, 1 claims, 3 counter-evidence, 0 turn evidence)
+  · [frontlines] They may argue: If the parents can provide a better education than what… (strength 0.77, 1 claims, 3 counter-evidence, 0 turn evidence)
+  · [prep] Preparation done: retrieve 9s, mine 24s, graph 22s, slots 27s; 14 slots
+prep 81 s: {'retrieve': 8.722574234008789, 'mine': 23.750603914260864, 'graph': 21.634581804275513, 'slots': 27.236855030059814}
+  · [them] [case] Case point 1: preschools have detrimental effects on cognitive and social development (4 arguments, 4 pieces of evidence)
+  · [them] [case] Case point 2: research shows that it has low short-term and long-term benefits for middle income families (2 arguments, 2 pieces of evidence)
+  · [them] [frontlines] 6 likely opposing positions; motion concept in graph: 'preschool'
+  · [them] [frontlines] They may argue: According to research from Dartmouth College, universal preschool programs boost… (strength 8.42, 8 claims, 0 counter-evidence, 1 turn evidence)
+  · [them] [frontlines] They may argue: The Economic Policy Institute reports that pre-school programs provide long-term… (strength 5.61, 3 claims, 3 counter-evidence, 0 turn evidence)
+  · [them] [frontlines] They may argue: Subsidizing a parent at home would allow parents the ability… (strength 5.61, 4 claims, 0 counter-evidence, 0 turn evidence)
+  · [them] [frontlines] They may argue: Education is so expensive, we should subsidize it to ensure… (strength 4.81, 4 claims, 0 counter-evidence, 0 turn evidence)
+  · [them] [frontlines] They may argue: We should help children attain the education they need… (strength 2.73, 2 claims, 3 counter-evidence, 0 turn evidence)
+  · [them] [frontlines] They may argue: Research by the American Psychological Association indicates that preschool attendees… (strength 1.73, 1 claims, 3 counter-evidence, 0 turn evidence)
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 7648.66it/s]
+drafting time 360 s
+  · [opening] Point 1 'we should subsidize preschool programs because': bloom draft v2 of 2 (score 0.86; other drafts: v1 extractive ok)
+  · [opening] Point 2 'preschool programs provide long-term economic benefits': bloom draft v2 of 2 (score 0.85; other drafts: v1 extractive ok)
+  · [opening] Point 3 'preschool is essential for the intellectual development of young children': bloom draft v2 of 2 (score 0.95; other drafts: v1 extractive ok)
+  · [speech] Opening (pro): 521 words, 5 paragraphs, 10 sources cited, 29.4s
+
+================================================================================
+OUR OPENING  (521 words, 29 s)
+================================================================================
+
+[template+bloom] Thank you. I support the motion that we should subsidize preschool. It is essential for children to start their education early, and preschool education offers an excellent opportunity to prepare them for primary school. I will make three points: that we should subsidize preschool programs because; that preschool programs provide long-term economic benefits; and that preschool is essential for the intellectual development of young children.
+
+[bloom] First, we should subsidize preschool programs because. Universal Preschool Programs have improved literacy outcomes for low-income students [1]. A large number of children had difficulty in their first years of primary school and parents were having to stay home becoming jobless due to the economic recession. Once the government issued the free preschool scheme, Ireland's preschool enrollment rate increased to about 93% [11].
+
+[bloom] Second, preschool programs provide long-term economic benefits. Pre-school education provides many long-term economic benefits for children [10]. The Perry Preschool Project, an experiment in North Carolina where high-quality preschools were given extra funding and resources compared to the control group (children who did not receive pre-school) found that after five years, students from the intervention groups had higher earnings, increased tax revenues, and a reduction in social costs [4]. This is due to the rapid development of brain pathways during early childhood. The Perry Preschool Project has been noted for its "large effects on educational attainment, income, criminal activity, and other important life outcomes, sustained well into adulthood [5]". In addition, high-quality pre-schools can lead to better health, social and behavioral outcomes, and higher income than control group students. Advocates for those in poverty cite research related to the achievement gap, where many at-risk children start out behind in school for a variety of reasons and never catch up. Studies of high-quality preschool programs in North Carolina and Michigan have found that such programs could deliver a 7-to-1 return in the long run, in the form of increased productivity and decreased social spending [6]. A University of Georgia study found that the pre-k students improved their school readiness scores relative to national norms.
+
+[bloom] Third, preschool is essential for the intellectual development of young children. There is strong research evidence supporting the idea that providing early childhood education can have an impact on cognitive development and language skills in children [7]. In particular, studies show that attending preschool from ages 2 to 5 years old helps young children learn basic self-care tasks such as dressing, feeding, and toileting [8]. Despite the variations between countries, there are several common themes surrounding preschool [9]. Most significantly, it is universally expected to increase a child's ability to perform basic self care tasks, like dressing, feeding, and toileting [8]. Preschools also provide opportunities for new social interactions, which can help children develop their communication skills and learn about their environment [9]. The NEP 2020 has placed great emphasis on early childhood education, particularly preschool [13]. The policy advocates replacing the traditional 10 + 2 schooling system with a 5+3+3+4 system. This shift in focus is due to research showing that preschool education is essential for intellectual development [9].
+
+[template] For these reasons, I urge you to support the motion.
+  [1] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [4] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [5] HighScope: https://en.wikipedia.org/wiki/HighScope
+  [6] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [7] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [8] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [9] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [10] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [11] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [13] Preschool: https://en.wikipedia.org/wiki/Preschool
+  · [them] [opening] Point 1 'preschools have detrimental effects on cognitive and social development': bloom draft v2 of 2 (score 0.89; other drafts: v1 extractive ok)
+  · [them] [opening] Point 2 'research shows that it has low short-term and long-term benefits for middle income families': extractive draft v1 of 2 (score 0.75; other drafts: v2 bloom fail)
+  · [them] [speech] Opening (con): 237 words, 4 paragraphs, 5 sources cited, 40.2s
+
+================================================================================
+THEIR OPENING  (237 words, 156 s)
+================================================================================
+
+[template+bloom] Thank you. I oppose the motion that we should subsidize preschool. I will make two points: that preschools have detrimental effects on cognitive and social development; and that research shows that it has low short-term and long-term benefits for middle income families.
+
+[bloom] First, preschools have detrimental effects on cognitive and social development. Many research studies reveal that while there is some temporary cognitive boost in pre-reading and math, evidence shows that preschools have detrimental effects on social development and cooperation [1]. Additionally, home environment has a greater impact on future outcomes than preschool education [3]. These facts clearly indicate that we should not subsidize preschool due to its detrimental effects on cognitive and social development of children [2]. Therefore, the motion "We should subsidize preschool" should be rejected as it does not consider the full range of developmental needs of children.
+
+[extractive] Second, we should not subsidize preschool because research shows that it has low short-term and long-term benefits for middle income families, and there is no evidence to suggest that it will improve educational outcomes or reduce poverty. For example, nationwide and international research shows the short-term and long-term benefits of preschools are low for middle income families. [4] Moreover, studies in the US have not fully demonstrated the long-term benefit of pre-k to middle income children, although studies in Australia and New Zealand with comparable demographics have. [5]
+
+[template] For these reasons, I urge you to oppose the motion.
+  [1] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [2] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [3] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [4] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [5] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+
+Drafts queue after their speech (probe):
+  0.83  front:0:evidence             bloom v2       Their evidence is wrong: A study by UC Berkeley and Stanford
+  0.83  front:0:outweighs            bloom v1       Our case outweighs: A study by UC Berkeley and Stanford Univ
+  0.77  front:3:outweighs            bloom v1       Our case outweighs: Research has also shown that the home en
+  0.62  front:1:evidence             extractive v1  Their evidence is wrong: It is not fair to give some people 
+  0.62  front:1:outweighs            bloom v1       Our case outweighs: It is not fair to give some people money
+  0.58  front:2:evidence             extractive v1  Their evidence is wrong: No one should be subsidized for hav
+  0.58  front:2:outweighs            bloom v1       Our case outweighs: No one should be subsidized for having c
+  0.47  front:4:evidence             extractive v1  Their evidence is wrong: Whilst it is great that more dads s
+  · [rebuttal] Opponent's main claims: ['preschools have detrimental effects on cognitive and social development', 'we should not subsidize preschool because research shows that it has low…', 'nationwide and international research shows the short-term and long-term benefits of preschools…', 'Additionally, home environment has a greater impact on future outcomes than preschool…', 'studies in the US have not fully demonstrated the long-term benefit of…']
+  · [rebuttal] They say 'preschools have detrimental effects on cognitive and social development' → frontline (match 0.88): front:0:evidence (bloom v2/2), front:0:outweighs (bloom v1/1)
+  · [rebuttal] They say 'Additionally, home environment has a greater impact on future outcomes…' → frontline (match 0.97): front:3:outweighs (bloom v1/1)
+  · [speech] Rebuttal (pro): 353 words, 3 paragraphs, 4 sources cited, 3.3s
+
+================================================================================
+OUR REBUTTAL  (353 words, 3 s)
+================================================================================
+
+[template] Let me answer what my opponent said, point by point.
+
+[bloom] They say that preschools have detrimental effects on cognitive and social development. We disagree. First, secondly, Economic Policy Institute's report shows that pre-school programs provide long-term economic benefits and investments in preschool lead to higher earnings, increased tax revenues, and a reduction in social costs [10]. This research supports your claim that subsidizing preschool is beneficial for society as a whole. Lastly, longitudinal studies like Abecedarian, Chicago Parent Child Centers, and the Perry Preschool Project show significant long-term benefits for children who attend pre-school, including improved health, social and behavioral outcomes, and higher income than the control group [4]. Second, to understand the benefits of universal preschool, we need to look at the study by Dartmouth College [1]. According to this research, universally subsidized preschool programs boost low-income children's reading scores more than targeted preschool programs (e.g., Head Start) [1]. Other studies support the findings of this college study. In terms of economic benefits, the Economic Policy Institute reports that pre-school programs provide long-term economic benefits; investments in preschool lead to higher earnings, increased tax revenues, and a reduction in social costs [10]. Research by the American Psychological Association indicates that preschool attendees tend to achieve higher scores in cognitive and language assessments [7]. This research supports the positive impact of early education on intellectual development [7]. However, it should be noted that this study does not consider all types of pre-school programs. So our point stands: we should subsidize preschool programs because.
+
+[bloom] They say that additionally, home environment has a greater impact on future outcomes than preschool education. We disagree. 3 because the researcher from American Psychological Association mentions in their research that pre-school attendees tend to achieve higher scores in cognitive and language assessments, demonstrating the positive impact of early education on intellectual development [7]. The other reason is that research by the Economic Policy Institute reports that preschool programs provide long-term economic benefits; investments in preschool lead to higher earnings, increased tax revenues, and a reduction in social costs [10]. So our point stands: preschool programs provide long-term economic benefits.
+  [1] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [4] Universal preschool: https://en.wikipedia.org/wiki/Universal_preschool
+  [7] Preschool: https://en.wikipedia.org/wiki/Preschool
+  [10] Preschool: https://en.wikipedia.org/wiki/Preschool
+  · [speech] Closing (pro): 89 words, 2 paragraphs, 0 sources cited, 0.0s
+
+================================================================================
+OUR CLOSING  (89 words, 19 s)
+================================================================================
+
+[bloom] To conclude. Universal preschool programs are proven to improve children's reading skills. Preschools also contribute to long-term economic benefits through higher earnings, increased tax revenues, and reduced social costs. Universal preschool programs help develop cognitive abilities in young children. Subsidizing preschool is essential for the intellectual development of young children. And we answered their claim that preschools have detrimental effects on cognitive and social development and their claim that additionally, home environment has a greater impact on future outcomes than preschool education.
+
+[template] I ask you to support the motion.
+  · [run] Trace saved to /Users/jg/scratch/bloom-debater/runs/20261210-191858-we-should-subsidize-preschool-pro
+  · [them] [run] Trace saved to /Users/jg/scratch/bloom-debater/runs/20261210-192019-we-should-subsidize-preschool-con
+
+Traces:
+  /Users/jg/scratch/bloom-debater/runs/20261210-191858-we-should-subsidize-preschool-pro/debate.md
+  /Users/jg/scratch/bloom-debater/runs/20261210-192019-we-should-subsidize-preschool-con/debate.md

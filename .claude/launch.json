@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "bloom-debater",
+      "runtimeExecutable": "/Users/jg/scratch/bloom-debater/.venv/bin/uvicorn",
+      "runtimeArgs": ["debater.server:app", "--port", "8077", "--app-dir", "/Users/jg/scratch/bloom-debater"],
+      "port": 8077
+    }
+  ]
+}

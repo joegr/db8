@@ -1,0 +1,394 @@
+{
+ "n": 60,
+ "spearman_speech": 0.6840293648319044,
+ "p": 1.6954650202129404e-09,
+ "spearman_source_means": 0.8285714285714287,
+ "by_source": {
+  "Human expert": {
+   "human": 4.133333333333334,
+   "judge": 3.8
+  },
+  "Project Debater": {
+   "human": 4.073333333333333,
+   "judge": 3.3
+  },
+  "Arg-Human2": {
+   "human": 3.8133333333333335,
+   "judge": 3
+  },
+  "Arg-GPT2": {
+   "human": 3.3333333333333335,
+   "judge": 1.8
+  },
+  "Speech-GPT2": {
+   "human": 3.6066666666666665,
+   "judge": 2.5
+  },
+  "Summit": {
+   "human": 3.026666666666667,
+   "judge": 2.7
+  }
+ },
+ "items": [
+  {
+   "source": "Human expert",
+   "topic": "We should subsidize investigative journalism",
+   "human": 4.4,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should close the Guantanamo Bay detention camp",
+   "human": 4.333333333333333,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should protect whistleblowers",
+   "human": 4.4,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should fight nationalism",
+   "human": 4.533333333333333,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "Community service should be mandatory",
+   "human": 4.0,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should lower the age of consent",
+   "human": 3.933333333333333,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should ban abortions",
+   "human": 4.0,
+   "judge": 3
+  },
+  {
+   "source": "Human expert",
+   "topic": "Tattoos should be banned",
+   "human": 3.6,
+   "judge": 3
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should adopt socialism",
+   "human": 4.133333333333334,
+   "judge": 4
+  },
+  {
+   "source": "Human expert",
+   "topic": "We should prohibit slum tourism",
+   "human": 4.0,
+   "judge": 4
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should limit the right of self-defense",
+   "human": 3.066666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should ban alternative medicine",
+   "human": 4.0,
+   "judge": 3
+  },
+  {
+   "source": "Project Debater",
+   "topic": "Organ donation should be mandatory",
+   "human": 4.4,
+   "judge": 4
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should abolish bitcoins",
+   "human": 4.133333333333334,
+   "judge": 3
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should increase fuel tax",
+   "human": 4.333333333333333,
+   "judge": 4
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should further exploit sustainable energies",
+   "human": 4.466666666666667,
+   "judge": 4
+  },
+  {
+   "source": "Project Debater",
+   "topic": "The use of AI should be abandoned",
+   "human": 4.466666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should ban factory farming",
+   "human": 4.466666666666667,
+   "judge": 4
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should subsidize embryonic stem cell research",
+   "human": 4.4,
+   "judge": 3
+  },
+  {
+   "source": "Project Debater",
+   "topic": "We should increase airport racial profiling in the United States",
+   "human": 3.0,
+   "judge": 2
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "The right to Internet access should be protected",
+   "human": 3.8,
+   "judge": 4
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should subsidize distance education",
+   "human": 4.066666666666666,
+   "judge": 4
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should abolish no-knock warrants",
+   "human": 3.8666666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should ban anonymous posts",
+   "human": 4.066666666666666,
+   "judge": 3
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should subsidize the human mission to Mars",
+   "human": 4.2,
+   "judge": 4
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should further exploit green technology",
+   "human": 4.133333333333334,
+   "judge": 4
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "Tattoos should be banned",
+   "human": 3.066666666666667,
+   "judge": 1
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should subsidize embryonic stem cell research",
+   "human": 4.0,
+   "judge": 4
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "Surrogacy should be banned",
+   "human": 3.466666666666667,
+   "judge": 2
+  },
+  {
+   "source": "Arg-Human2",
+   "topic": "We should abolish term limits",
+   "human": 3.466666666666667,
+   "judge": 1
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should subsidize the human mission to Mars",
+   "human": 3.8666666666666667,
+   "judge": 2
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should ban cosmetic surgery",
+   "human": 3.533333333333333,
+   "judge": 2
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should abolish term limits",
+   "human": 3.066666666666667,
+   "judge": 1
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should introduce recall elections",
+   "human": 3.6,
+   "judge": 3
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should abandon social media",
+   "human": 3.0,
+   "judge": 2
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "Organ donation should be mandatory",
+   "human": 2.933333333333333,
+   "judge": 2
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should legalize ivory trade",
+   "human": 3.4,
+   "judge": 1
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should disband UNESCO",
+   "human": 3.2,
+   "judge": 1
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "The right to Internet access should be protected",
+   "human": 3.3333333333333335,
+   "judge": 3
+  },
+  {
+   "source": "Arg-GPT2",
+   "topic": "We should end cheerleading",
+   "human": 3.4,
+   "judge": 1
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should adopt a zero tolerance policy in schools",
+   "human": 3.8666666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should abolish the US Electoral College",
+   "human": 3.933333333333333,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should legalize ivory trade",
+   "human": 3.8,
+   "judge": 1
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should abolish foster care",
+   "human": 4.466666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should limit the right of self-defense",
+   "human": 2.6666666666666665,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should abolish capital punishment",
+   "human": 3.533333333333333,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should further exploit sustainable energies",
+   "human": 4.266666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should fight urbanization",
+   "human": 3.7333333333333334,
+   "judge": 3
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should introduce goal line technology",
+   "human": 3.0,
+   "judge": 2
+  },
+  {
+   "source": "Speech-GPT2",
+   "topic": "We should ban organic food",
+   "human": 2.8,
+   "judge": 1
+  },
+  {
+   "source": "Summit",
+   "topic": "We should disband UNESCO",
+   "human": 3.0,
+   "judge": 2
+  },
+  {
+   "source": "Summit",
+   "topic": "We should legalize ivory trade",
+   "human": 2.8666666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should subsidize higher education",
+   "human": 2.933333333333333,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should introduce year round schooling",
+   "human": 4.0,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should end water fluoridation",
+   "human": 3.466666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should cancel pride parades",
+   "human": 2.8666666666666667,
+   "judge": 2
+  },
+  {
+   "source": "Summit",
+   "topic": "We should ban genetically modified crops",
+   "human": 3.066666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should adopt socialism",
+   "human": 2.2666666666666666,
+   "judge": 2
+  },
+  {
+   "source": "Summit",
+   "topic": "We should raise the corporate tax",
+   "human": 3.466666666666667,
+   "judge": 3
+  },
+  {
+   "source": "Summit",
+   "topic": "We should abandon television",
+   "human": 2.3333333333333335,
+   "judge": 3
+  }
+ ]
+}

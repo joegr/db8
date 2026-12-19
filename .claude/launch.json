@@ -6,6 +6,21 @@
       "runtimeExecutable": "/Users/jg/scratch/bloom-debater/.venv/bin/uvicorn",
       "runtimeArgs": ["debater.server:app", "--port", "8077", "--app-dir", "/Users/jg/scratch/bloom-debater"],
       "port": 8077
+    },
+    {
+      "name": "debate",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": ["HF_HUB_OFFLINE=1", "/Users/jg/scratch/debate-harness/.venv/bin/python",
+                      "/Users/jg/scratch/debate-harness/server/manage.py", "runserver", "127.0.0.1:8765", "--noreload"],
+      "port": 8765
+    },
+    {
+      "name": "debate-demo",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": ["HF_HUB_OFFLINE=1", "DEBATE_DEMO=1", "DEBATE_RUNS=/Users/jg/scratch/debate-harness/runs/demo",
+                      "/Users/jg/scratch/debate-harness/.venv/bin/python",
+                      "/Users/jg/scratch/debate-harness/server/manage.py", "runserver", "127.0.0.1:8766", "--noreload"],
+      "port": 8766
     }
   ]
 }

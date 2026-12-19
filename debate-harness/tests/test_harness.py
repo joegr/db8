@@ -59,6 +59,12 @@ def server():
             if self.path == "/api/chat":        # Ollama streams JSON lines
                 out = {"model": body["model"], "created_at": "2026-01-01T00:00:00Z", "done": True, "done_reason": "stop",
                        "message": {"role": "assistant", "content": "From ollama."}}
+            elif body.get("stream"):           # OpenAI streams server-sent events
+                chunk = lambda delta, fin=None: "data: " + json.dumps({"id": "1", "object": "chat.completion.chunk", "created": 0,
+                    "model": body["model"], "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}) + "\n\n"
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                self.wfile.write((chunk({"role": "assistant", "content": "From the web."}) + chunk({}, "stop") + "data: [DONE]\n\n").encode())
+                return
             else:
                 out = {"id": "1", "object": "chat.completion", "created": 0, "model": body["model"],
                        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "From the web."}}]}
@@ -160,8 +166,8 @@ def test_each_seat_gets_its_own_model_and_knows_who_it_is():
     d = Debate([speaker("p1", seen["p1"]), speaker("p2", seen["p2"])], [speaker("c1", seen["c1"]), speaker("c2", seen["c2"])], format="pf")
     assert d.team_label == {"pro": "p1 + p2", "con": "c1 + c2"}
     d.invoke(MOTION)
-    assert all("You are PRO 2; your partner is PRO 1" in p for p in seen["p2"])
-    assert all("argues AGAINST the motion" in p for p in seen["c1"])
+    assert all("you are PRO 2, a champion debater on the PRO side" in p and "Your partner is PRO 1" in p for p in seen["p2"])
+    assert all("arguing AGAINST the motion" in p for p in seen["c1"])
     assert all(len(v) > 3 for v in seen.values())
 
 
@@ -289,3 +295,249 @@ def test_command_line_public_forum_with_a_person(tmp_path, capsys, monkeypatch):
     r = json.loads(next(tmp_path.glob("*.json")).read_text())
     assert r["seats"]["CON 1"] == "human" and r["winner"] == "con" and "Partners' private notes" in next(tmp_path.glob("*.md")).read_text()
     assert main([MOTION, "nonsense", say, "--out", str(tmp_path)]) == 2
+
+
+# ---------------------------------------------------------------- cards, citations, speed
+
+from debate_harness.evidence import scythe, relevant
+from langchain_core.language_models import GenericFakeChatModel
+
+CARDS = [
+    {"id": 12, "tag": "Soot blocks sunlight", "cite": "Robock 22", "text": "🔥 Soot from burning cities would block sunlight for a decade, Robock found in 2022."},
+    {"id": 7, "tag": "Allies", "cite": "Lopez 23", "file": "Neg", "text": "Allies fear abandonment without the threat of first use."},
+]
+
+
+def test_quotes_are_checked_and_every_token_maps_to_one_card_span():
+    said = ('Soot is the danger: “soot from burning cities would block sunlight” [#12]. '
+            'Also [#7] "allies fear abandonment" and “the sun went out in 1816” [#12]. It costs 400 billion.')
+    r = Debate(lambda p: said, speaker("b"), format="quick", cards=CARDS).invoke(MOTION)
+    e = r["transcript"][0]
+    assert [q["how"] for q in e["quotes"]] == ["normalized", "normalized"] and e["rejected"][0]["said"] == "the sun went out in 1816"
+    assert "“Soot from burning cities would block sunlight”" in e["text"] and "the sun went out in 1816" in e["text"]
+    m = e["citation"]
+    assert m["quotes_rejected"] == 1 and m["cards"] == [7, 12] and m["unsourced_numbers"] == 2      # 1816 and 400
+    cited = [t for t in e["token_map"] if t["card"] is not None]
+    assert m["cited_tokens"] == len(cited) == 10 and m["tokens"] == len(e["token_map"])
+    texts = {c["id"]: c["text"] for c in CARDS}
+    for t in cited:          # one to one: each cited token is exactly the card's words at its UTF-16 span
+        units = texts[t["card"]].encode("utf-16-le")
+        assert units[t["card_start"] * 2:t["card_end"] * 2].decode("utf-16-le") == t["token"]
+        assert e["text"][t["start"]:t["end"]] == t["token"]
+    assert r["metrics"]["by_seat"]["PRO 1"]["cited_tokens"] == 20 and r["metrics"]["all"]["quotes"] == 4     # PRO speaks twice
+
+
+def test_case_markdown_is_what_scythe_accepts():
+    # Scythe's own check (scythe-server/backend/cases/files.py): the read line's words must be the card's at those offsets.
+    import re
+    READ = re.compile(r"\[“((?:[^\\\]\n]|\\.)*)”\]\(/#/cards/(\d+)\?words=(\d+)-(\d+)\)")
+    card = {"id": 3, "text": "Costs rose [sharply] to $4*2 in 2024."}
+    cited = scythe.cite("They admit “costs rose [sharply] to $4*2” [#3].", {3: card})
+    md = cited.markdown()
+    (words, n, a, b), = READ.findall(md)
+    words = re.sub(r"\\(.)", r"\1", words)
+    assert words == card["text"].encode("utf-16-le")[int(a) * 2:int(b) * 2].decode("utf-16-le") == "Costs rose [sharply] to $4*2"
+
+
+def test_quotes_are_shown_to_the_other_side_and_the_judge_with_their_card():
+    seen = []
+    Debate(lambda p: "As “Allies fear abandonment” [#7] shows.", lambda p: seen.append(p) or "A reply.",
+           [lambda p: seen.append(p) or BALLOT % "pro"], format="quick", cards=CARDS).invoke(MOTION)
+    assert "“Allies fear abandonment” [#7]" in seen[0] and "[#12] Soot blocks sunlight | Robock 22" in seen[0]
+    assert "were checked: they are that card's exact words" in seen[-1]
+
+
+def test_every_seat_shares_the_prompt_prefix():
+    seen = []
+    Debate(speaker("a", seen), speaker("b", seen), format="pf", cards=CARDS).invoke(MOTION)
+    for before, after in zip(seen, seen[1:]):
+        # The next prompt repeats the last one up to its newest transcript entry; only the turn lines differ.
+        stem = before.split("\n</transcript>")[0] if "</transcript>" in before else before.split("Your turn: ")[0]
+        assert after.startswith(stem) and "</cards>" in stem
+
+
+def test_long_answers_stop_streaming_early_and_speed_is_recorded():
+    pulled = []
+
+    def endless():
+        for i in range(10_000):
+            pulled.append(i)
+            yield f"word{i}. "
+    class Endless(GenericFakeChatModel):
+        def _stream(self, *a, **k):
+            from langchain_core.outputs import ChatGenerationChunk
+            from langchain_core.messages import AIMessageChunk
+            for piece in endless():
+                yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
+    r = Debate(Endless(messages=iter([])), speaker("b"), format="quick").invoke(MOTION)
+    e = r["transcript"][0]
+    assert e["words"] <= 200 and e["speed"]["stopped_early"] and len(pulled) < 2 * 300      # PRO speaks twice
+    assert e["speed"]["first_token_s"] is not None and r["metrics"]["all"]["stopped_early"] == 2
+
+
+def test_cards_from_a_folder_of_card_files(tmp_path):
+    for c in CARDS + [{"id": 9, "tag": "Unrelated", "text": "Cats sleep most of the day."}]:
+        (tmp_path / f"{c['id']}.md").write_text(scythe.card_file(c))
+    cards = scythe.load_cards(tmp_path)
+    assert [c["id"] for c in cards] == [7, 9, 12]
+    assert [c["id"] for c in relevant(cards, "Soot and sunlight", 1)] == [12]
+
+
+# ---------------------------------------------------------------- live turns, speaking, listening
+
+import time as _time
+from pathlib import Path
+import numpy as np
+from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.messages import AIMessageChunk
+from debate_harness.voice import Voice, speakable
+from debate_harness.listen import Ear, Phrases, from_speech
+
+
+class Typing(GenericFakeChatModel):
+    """Writes its answer a few characters at a time, like a real model."""
+    answer: str = ""
+
+    def _stream(self, *a, **k):
+        for i in range(0, len(self.answer), 7):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=self.answer[i:i + 7]))
+
+
+def spoken_and_written(d):
+    said, items = {}, []
+    for kind, x in d.stream(MOTION):
+        if kind == "say" and x["event"] == "say":
+            said[x["id"]] = said.get(x["id"], "") + x["text"]
+        elif kind in ("speech", "question", "answer"):
+            items.append(x)
+    return said, items
+
+
+def test_live_turns_are_said_word_for_word_as_the_transcript_has_them():
+    pro = Typing(messages=iter([]), answer='Card [#12] warns of "soot from burning citys would block sunlight". '
+                                            'That is a decade of winter.\n\n[CON 1 rebuttal]\nI, CON, agree!')
+    said, items = spoken_and_written(Debate(pro, speaker("b"), format="quick", cards=CARDS, live=True))
+    first = items[0]
+    assert first["spoken_matches_text"] and said["PRO 1 opening"].split() == first["text"].split()
+    assert "“Soot from burning cities would block sunlight”" in said["PRO 1 opening"]      # the card's words, as checked
+    assert "agree" not in said["PRO 1 opening"]                                              # nor the fake opponent's turn
+
+
+def test_live_turns_stop_being_said_at_the_word_limit():
+    pro = Typing(messages=iter([]), answer="This is one more sentence of the speech. " * 60)
+    said, items = spoken_and_written(Debate(pro, speaker("b"), format="quick", live=True))
+    assert items[0]["cut"] and said["PRO 1 opening"].split() == items[0]["text"].split() and items[0]["words"] <= 200
+
+
+def test_voice_records_every_sentence_with_captions_and_timing(tmp_path):
+    words = lambda text, seat: [np.full(len(text.split()) * 2400, 0.1, np.float32)]     # a tenth of a second a word
+    v = Voice("none", synth=words)
+    v.turn("PRO 1 constructive", "PRO 1")
+    v.say("Soot blocks the sun [#12].", "PRO 1", "PRO 1 constructive")
+    v.say("For **ten** years.", "PRO 1", "PRO 1 constructive")
+    v.turn("CON 1 constructive", "CON 1")
+    v.say("No.", "CON 1", "CON 1 constructive")
+    r = v.close(tmp_path / "round.json")
+    assert r["sentences"] == 3 and r["audio_s"] == pytest.approx(0.6 + 0.3 + 0.6 + 0.1, abs=0.01)   # "card 12" is two words
+    assert r["turn_first_sound_s"]["PRO 1 constructive"] is not None
+    vtt = Path(r["captions_file"]).read_text()
+    assert "<v PRO 1>Soot blocks the sun card 12." in vtt and "<v CON 1>No." in vtt and "00:00:01.500 --> 00:00:01.600" in vtt
+    assert Path(r["audio_file"]).exists()
+
+
+def test_what_a_voice_says():
+    assert speakable("**Card [#941]** says “an electronic police state” [#941].\n- Next & last") == \
+        "Card card 941 says an electronic police state card 941. Next and last"
+
+
+def test_phrases_are_cut_at_pauses():
+    rng = np.random.default_rng(0)
+    room = lambda s: rng.normal(0, 0.002, int(16000 * s)).astype(np.float32)
+    talk = lambda s: (0.2 * np.sin(np.arange(int(16000 * s)) / 5)).astype(np.float32)
+    audio = np.concatenate([room(1), talk(1.5), room(1), talk(2), room(0.3), talk(1), room(1), room(0.1)])
+    p = Phrases()
+    found = [x for i in range(0, len(audio), 4000) for x in p.feed(audio[i:i + 4000])] + p.flush()
+    assert [round(len(x) / 16000) for x in found] == [2, 4]          # a 0.3 s breath doesn't end a phrase
+
+
+def test_listening_transcribes_phrase_by_phrase_and_writes_spoken_quotes():
+    ear = object.__new__(Ear)
+    heard = iter(["Card 941 says, quote, an electronic police state, end quote.", "So ban it."])
+    ear.transcribe = lambda audio, before="": next(heard)
+    shown = []
+    rng = np.random.default_rng(1)
+    talk = lambda s: (0.2 * np.sin(np.arange(int(16000 * s)) / 5)).astype(np.float32)
+    quiet = lambda s: rng.normal(0, 0.002, int(16000 * s)).astype(np.float32)
+    audio = np.concatenate([quiet(0.5), talk(1), quiet(1), talk(1), quiet(0.2)])
+    text, stats = ear.follow((audio[i:i + 3840] for i in range(0, len(audio), 3840)), shown.append)
+    assert shown == ["Card 941 says, quote, an electronic police state, end quote.", "So ban it."]
+    assert text == "Card [#941] says, “an electronic police state”. So ban it." and stats["phrases"] == 2
+    assert from_speech("cards number 12 show, quote: soot, unquote") == "card [#12] show, “soot”"
+
+
+def test_retrieval_gives_each_turn_its_own_cards_and_the_judge_the_quoted_ones():
+    seen, judged = [], []
+    more = CARDS + [{"id": 30, "tag": "Homework hurts sleep", "cite": "Kim 21", "text": "Homework cuts teenage sleep by an hour a night."}]
+    r = Debate(lambda p: seen.append(p) or "As “homework cuts teenage sleep” [#30] shows, ban homework.",
+               lambda p: seen.append(p) or "Allies matter more.", [lambda p: judged.append(p) or BALLOT % "pro"],
+               format="quick", cards=more, retrieve=1).invoke(MOTION)
+    first = seen[0]
+    # The one card that fits the motion is in the turn, after the shared prefix; the others are nowhere.
+    assert "[#30] Homework hurts sleep" in first.split("Your turn: ")[0].split("</transcript>")[-1]
+    assert "Soot blocks sunlight" not in first and "Allies | Lopez" not in first and "for this turn" in first
+    assert r["transcript"][0]["cards_given"] == [30] and r["transcript"][0]["quotes"][0]["card"] == 30
+    assert "[#30] Homework hurts sleep" in judged[0] and "Soot blocks sunlight" not in judged[0]
+    for prompt in seen:                              # the prefix every seat shares holds no cards now
+        assert "<cards>" not in prompt.split("Evidence cards for this turn")[0]
+
+
+def test_cancel_stops_a_turn_mid_answer():
+    d = None
+
+    class Slow(GenericFakeChatModel):
+        def _stream(self, *a, **k):
+            from langchain_core.outputs import ChatGenerationChunk
+            from langchain_core.messages import AIMessageChunk
+            for i in range(1000):
+                if i == 5:
+                    d.cancel()
+                yield ChatGenerationChunk(message=AIMessageChunk(content=f"w{i} "))
+    d = Debate(Slow(messages=iter([])), speaker("b"), [pro_wins], format="quick")
+    r = d.invoke(MOTION)
+    assert r["stopped"] and not r["transcript"] and not r["ballots"] and r["winner"] is None and not r["error"]
+
+
+def test_a_cross_examiner_is_told_its_earlier_questions():
+    seen = []
+    asks = iter(["Why ban it?", "What replaces it?", "Who pays?"])
+    def con(p):
+        seen.append(p)
+        return next(asks) if "one short, pointed question" in p else "A speech. It has two sentences."
+    Debate(speaker("a"), con, format="ld").invoke(MOTION)
+    questions = [p for p in seen if "one short, pointed question" in p]
+    assert len(questions) == 3 and "already asked" not in questions[0]
+    assert "- Why ban it?" in questions[1] and "Don't ask any of these again" in questions[1]
+    assert "- Why ban it?\n- What replaces it?" in questions[2]
+
+
+def test_a_persons_turns_are_in_the_recording_in_their_own_voice_or_their_typed_words():
+    from debate_harness.voice import person_audio
+    words = lambda text, seat: [np.full(len(text.split()) * 2400, 0.1, np.float32)]
+    v = Voice("none", synth=words)
+    v.say("Ban it.", "PRO 1", "PRO 1 constructive")
+    mic = np.concatenate([np.zeros(16000), 0.1 * np.sin(np.arange(16000) / 3), np.zeros(8000)]).astype(np.float32)
+    v.person("Homework steals sleep.", "CON 1", "CON 1 speech", mic)        # spoke: 1 s of voice between silences
+    v.person("Typed, not said.", "CON 1", "CON 1 answer")                   # typed: voiced from the words
+    r = v.close(tmp_path_factory_dir() / "round.json")
+    vtt = Path(r["captions_file"]).read_text()
+    assert vtt.index("<v PRO 1>Ban it.") < vtt.index("<v CON 1>Homework steals sleep.") < vtt.index("<v CON 1>Typed, not said.")
+    voice = person_audio(mic)
+    assert len(voice) / 24000 == pytest.approx(1.3, abs=0.05)              # trimmed to the speech, a little padding kept
+    assert 0.5 < np.abs(voice).max() <= 0.61                                # a quiet microphone brought up
+    assert r["audio_s"] == pytest.approx(0.2 + 0.6 + len(voice) / 24000 + 0.3, abs=0.02)
+    assert r["turn_first_sound_s"] == {} and r["silence_s"] == 0            # a person's turn isn't timed as waiting
+
+
+def tmp_path_factory_dir():
+    import tempfile
+    return Path(tempfile.mkdtemp())

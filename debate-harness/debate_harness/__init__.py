@@ -5,10 +5,10 @@
                     judges=["ollama:qwen3:8b"], format="pf").invoke("We should ban homework")
 """
 from .formats import FORMATS, Crossfire, Format, Huddle, Speech
-from .graph import Ballot, Debate, read_ballot, render
+from .graph import Ballot, Cancelled, Debate, read_ballot, render
 from .models import HUMAN, fit, label, resolve, speech_of, text_of
 from .output import markdown, save, verdict
 from .tournament import standings, tournament
 
-__all__ = ["FORMATS", "Ballot", "Crossfire", "Debate", "Format", "HUMAN", "Huddle", "Speech", "fit", "label", "markdown",
+__all__ = ["FORMATS", "Ballot", "Cancelled", "Crossfire", "Debate", "Format", "HUMAN", "Huddle", "Speech", "fit", "label", "markdown",
            "read_ballot", "render", "resolve", "save", "speech_of", "standings", "text_of", "tournament", "verdict"]

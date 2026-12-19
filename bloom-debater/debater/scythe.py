@@ -7,14 +7,21 @@ curated argument graph, the piece Project Debater had to build by hand.
 
 This client uses only routes in Scythe's published contract or its existing graph router:
   GET /api/search, GET /api/cards, GET /api/cards/{id}, GET /api/cards/{id}/backlinks,
-  GET /api/graph/nodes/{id}/neighborhood, POST /api/cases.
+  GET /api/graph/nodes/{id}/neighborhood, and the case editor's POST /cases/api/cases.
 Configure with SCYTHE_URL and SCYTHE_TOKEN (a member's bearer token from signing in).
+
+Citations work the way Scythe's cases do: a line read from a card is the card's exact words, at UTF-16 offsets
+into its text, and nothing else counts as quoting it. find_quote() locates words a writer (or a model) says a
+card contains, cite() turns a whole generated text into verified quotes and the writer's own words, and the
+result maps every quoted token to exactly one span of one card.
+
+This module needs only httpx, so other projects (the debate harness) load it by path.
 """
 from __future__ import annotations
-import os, re
-from dataclasses import dataclass
+import difflib, json, os, re, unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
 import httpx
-from .corpus import Passage
 
 READ_STYLES = ("highlight", "underline")
 
@@ -53,6 +60,14 @@ def read_text(card: dict) -> str:
     return re.sub(r"\s+", " ", " … ".join(text[a:b].strip() for a, b in ranges)).strip()
 
 
+MD_SPECIAL = "\\[]*_`<>~"
+
+
+def escape_md(words: str) -> str:
+    """Escape the words of a read line as Scythe's case editor does (its server unescapes and checks them)."""
+    return "".join("\\" + ch if ch in MD_SPECIAL else ch for ch in words)
+
+
 @dataclass
 class Quote:
     card_id: int
@@ -61,7 +76,8 @@ class Quote:
     end: int
 
     def markdown(self) -> str:
-        return f"[“{self.words}”](/#/cards/{self.card_id}?words={self.start}-{self.end})"
+        """A Scythe case read line. Its server accepts it only if the card says exactly these words here."""
+        return f"[“{escape_md(self.words)}”](/#/cards/{self.card_id}?words={self.start}-{self.end})"
 
 
 def quote_sentence(card: dict, sentence: str) -> Quote | None:
@@ -86,7 +102,8 @@ def filed_side(card: dict) -> str | None:
     return None
 
 
-def card_passage(card: dict) -> Passage:
+def card_passage(card: dict):
+    from .corpus import Passage
     tag = card.get("tag") or card.get("title") or f"Card {card.get('id')}"
     words = read_text(card)
     topic = card.get("topic") or {}
@@ -131,7 +148,7 @@ class Scythe:
         return self._get(f"/api/graph/nodes/{node_id}/neighborhood", depth=depth, relations=relations)
 
     def save_case(self, title: str, body: str) -> dict:
-        r = self.http.post("/api/cases", json={"title": title, "body": body})
+        r = self.http.post("/cases/api/cases", json={"title": title, "body": body})
         r.raise_for_status()
         return r.json()
 
@@ -158,3 +175,212 @@ class Scythe:
             elif progress:
                 progress(f"Searched Scythe cards: {q!r}")
         return out
+
+
+# ---------------------------------------------------------------- card files
+
+def parse_card_file(content: str) -> dict:
+    """cards/<n>.md: JSON front matter between --- lines (the record), then a readable rendering."""
+    content = content.replace("\r\n", "\n")
+    end = content.find("\n---\n", 4)
+    if not content.startswith("---\n") or end < 0:
+        raise ValueError("not a Scythe card file")
+    head = json.loads(content[4:end])
+    if head.get("id") is None and head.get("issue") is not None:        # older files
+        head["id"] = head["issue"]
+    return head
+
+
+def card_file(card: dict) -> str:
+    keys = ("id", "title", "topic", "file", "block", "approved", "cite", "url", "source", "links", "spans", "text")
+    head = {k: card.get(k, [] if k in ("links", "spans") else None) for k in keys}
+    return f"---\n{json.dumps(head, ensure_ascii=False, indent=2)}\n---\n\n#### {card.get('tag') or card.get('title')}\n\n{card['text']}\n"
+
+
+def load_cards(folder: str | Path) -> list[dict]:
+    """Every card in a folder of card files, such as cards/ in a checkout of a team's record."""
+    out = []
+    for f in sorted(Path(folder).glob("*.md"), key=lambda f: (len(f.stem), f.stem)):
+        card = parse_card_file(f.read_text(encoding="utf-8"))
+        if card.get("id") is not None and card.get("text"):
+            out.append(card)
+    return out
+
+
+# ---------------------------------------------------------------- tokens and quotes
+
+# Words, numbers with their decimal points and commas, and single punctuation marks. Scythe snaps spans to
+# spaCy's tokens; this matches them closely enough to count and to snap, without loading spaCy.
+TOKEN = re.compile(r"\d+(?:[.,:]\d+)*%?|\w+(?:['’]\w+)*|[^\w\s]")
+
+
+def tokens(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each token, in Python string indexes."""
+    return [m.span() for m in TOKEN.finditer(text)]
+
+
+def snap(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """Expand a range to the whole tokens it touches, as Scythe does; None if it touches none."""
+    touched = [(a, b) for a, b in tokens(text) if a < end and b > start]
+    return (touched[0][0], touched[-1][1]) if touched else None
+
+
+FOLD = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "\u00a0": " "})
+
+
+def folded(text: str) -> tuple[str, list[int]]:
+    """Text with quotes, dashes, case and runs of spaces made uniform, and where each of its characters came from."""
+    out, where, space = [], [], False
+    for i, ch in enumerate(unicodedata.normalize("NFC", text)):
+        ch = ch.translate(FOLD).lower()
+        if ch.isspace():
+            if space or not out:
+                continue
+            ch, space = " ", True
+        else:
+            space = False
+        out.append(ch)
+        where.append(i)
+    return "".join(out), where
+
+
+@dataclass
+class Found:
+    quote: Quote
+    how: str            # "exact", "normalized" (spacing, quote marks or case differed) or "repaired" (a few words differed)
+    similarity: float   # 1.0 unless repaired
+    said: str           # what the writer wrote
+
+
+def find_quote(card: dict, said: str, min_similarity: float = 0.88) -> Found | None:
+    """Where the card says `said`. The quote returned is always the card's own words at their offsets: when the
+    writer's words differ slightly, the card's words replace them ("repaired"); when they differ more, None."""
+    text, said = card.get("text", ""), said.strip().strip("\"'“”‘’").strip()
+    if len(TOKEN.findall(said)) < 2:
+        return None
+
+    def quote(i: int, j: int, how: str, sim: float = 1.0) -> Found | None:
+        span = snap(text, i, j)
+        if not span:
+            return None
+        i, j = span
+        return Found(Quote(card["id"], text[i:j], py_to_utf16(text, i), py_to_utf16(text, j)), how, round(sim, 3), said)
+
+    i = text.find(said)
+    if i >= 0:
+        return quote(i, i + len(said), "exact")
+    f_text, where = folded(text)
+    f_said = folded(said)[0].strip(" .,;:")
+    k = f_text.find(f_said)
+    if k >= 0 and f_said:
+        return quote(where[k], where[k + len(f_said) - 1] + 1, "normalized")
+    # A few words changed: slide a window of the same number of tokens over the card and keep the closest.
+    toks, n = tokens(text), len(TOKEN.findall(said))
+    best = (0.0, None)
+    for size in {n - 1, n, n + 1} - {0}:
+        for s in range(0, max(1, len(toks) - size + 1)):
+            a, b = toks[s][0], toks[min(s + size, len(toks)) - 1][1]
+            sim = difflib.SequenceMatcher(None, folded(text[a:b])[0], f_said, autojunk=False).ratio()
+            if sim > best[0]:
+                best = (sim, (a, b))
+    if best[1] and best[0] >= min_similarity:
+        return quote(*best[1], "repaired", best[0])
+    return None
+
+
+# “words” [#12], [#12] “words”, or [#12: words]: the card named right beside the quote. Straight quotes too.
+CITED = re.compile(r"""[“"](?P<w1>[^”"\n]{1,600}?)[”"]\s*\[#?(?P<c1>\d+)\]"""
+                   r"""|\[#?(?P<c2>\d+)\]\s*[:,—–-]?\s*[“"](?P<w2>[^”"\n]{1,600}?)[”"]"""
+                   r"""|\[#(?P<c3>\d+):\s*(?P<w3>[^\]\n]{3,}?)\]"""
+                   r"""|[“"](?P<w4>[^”"\n]{1,600}?)[”"]""")       # any other quote: its card is named elsewhere in the sentence, or not at all
+MARKER = re.compile(r"\[#(\d+)\]")
+SENTENCE = re.compile(r"(?<=[.!?])[”\"’)]*\s+|\n")
+
+
+def sentence_card(text: str, a: int, b: int) -> int | None:
+    """The card a sentence names nearest to the quote at a..b: “Card [#941] warns that … ‘words’”."""
+    starts = [m.end() for m in SENTENCE.finditer(text, 0, a)]
+    lo = starts[-1] if starts else 0
+    m = SENTENCE.search(text, b)
+    hi = m.start() if m else len(text)
+    near = [(min(abs(x.start() - a), abs(x.start() - b)), int(x.group(1))) for x in MARKER.finditer(text, lo, hi)]
+    return min(near)[1] if near else None
+
+
+@dataclass
+class Cited:
+    """A generated text, split into the card's words (verified quotes) and the writer's own."""
+    text: str                                   # what is spoken: quotes are the card's exact words, in “…”
+    quotes: list[dict] = field(default_factory=list)       # each: start/end in text, card, card_start/card_end (UTF-16), how
+    rejected: list[dict] = field(default_factory=list)     # quotes no card holds: their words stay, as the writer's own
+
+    def token_map(self) -> list[dict]:
+        """Every token of the text, one to one: a quoted token gives the card and the UTF-16 span it reads."""
+        cards = {}
+        out = []
+        for a, b in tokens(self.text):
+            q = next((q for q in self.quotes if q["start"] <= a and b <= q["end"]), None)
+            row = {"token": self.text[a:b], "start": a, "end": b, "card": None}
+            if q:
+                # the k-th token of the quote is the k-th token of the card's words
+                words, offset = q["words"], q["start"]
+                ktoks = tokens(words)
+                k = next(i for i, (x, y) in enumerate(ktoks) if offset + x == a)
+                card_text = q["_card_text"]
+                base = utf16_to_py(card_text, q["card_start"])
+                x, y = ktoks[k]
+                row.update(card=q["card"], card_start=py_to_utf16(card_text, base + x), card_end=py_to_utf16(card_text, base + y))
+            out.append(row)
+        return out
+
+    def markdown(self) -> str:
+        """The text with every quote as a Scythe read line: a valid case body."""
+        out, last = [], 0
+        for q in self.quotes:
+            out += [self.text[last:q["start"] - 1], Quote(q["card"], q["words"], q["card_start"], q["card_end"]).markdown()]
+            last = q["end"] + 1
+        return "".join(out + [self.text[last:]])
+
+    def public(self) -> dict:
+        return {"quotes": [{k: v for k, v in q.items() if not k.startswith("_")} for q in self.quotes], "rejected": self.rejected}
+
+
+def cite(generated: str, cards: dict[int, dict], min_similarity: float = 0.88, min_unnamed_words: int = 4,
+         min_loose_words: int = 3) -> Cited:
+    """Check every quote in a generated text against the cards.
+
+    A quote with a card number beside it ([#12] “…” or “…” [#12]) is the speaker saying "this card says": it is
+    checked against that card, then the rest, and if no card holds it, it is rejected. A quote whose card is named
+    elsewhere in its sentence is checked the same way, but is only rejected if it is long enough to be a claim
+    (`min_loose_words`): a one-word "scare quote" is just speech. A quote naming no card counts only if some card has
+    those exact words and it is at least `min_unnamed_words` long; otherwise it is left as written.
+    Every quote that counts is rewritten as the card's own words, in “…”.
+    """
+    out, quotes, rejected, last = [], [], [], 0
+    for m in CITED.finditer(generated):
+        said = m.group("w1") or m.group("w2") or m.group("w3") or m.group("w4")
+        beside = m.group("c1") or m.group("c2") or m.group("c3")
+        cid = int(beside) if beside else sentence_card(generated, m.start(), m.end())
+        if not said.strip():
+            continue
+        found = find_quote(cards[cid], said, min_similarity) if cid in cards else None
+        if not found and (beside or cid is not None):          # the wrong card named, or a misremembered card: look in the rest
+            found = next((f for c in cards.values() if c["id"] != cid and (f := find_quote(c, said, min_similarity))), None)
+        if not found and cid is None and len(tokens(said)) >= min_unnamed_words:
+            found = next((f for c in cards.values() if (f := find_quote(c, said, 1.0)) and f.how != "repaired"), None)
+        before = generated[last:m.start()]
+        pos = len("".join(out)) + len(before)
+        if found:
+            q = found.quote
+            out += [before, f"“{q.words}”"]
+            quotes.append({"start": pos + 1, "end": pos + 1 + len(q.words), "card": q.card_id, "card_start": q.start, "card_end": q.end,
+                           "words": q.words, "how": found.how, "similarity": found.similarity, "named_card": cid,
+                           "marker": bool(beside), "said": found.said, "_card_text": cards[q.card_id]["text"]})
+        elif beside or (cid is not None and len(tokens(said)) >= min_loose_words):
+            out += [before, said]           # the words stay, as the speaker's own, without quote marks
+            rejected.append({"said": said, "named_card": cid, "why": "no such card" if cid not in cards else "not in the card"})
+        else:
+            out.append(generated[last:m.end()])                 # an ordinary quotation: left alone
+        last = m.end()
+    out.append(generated[last:])
+    return Cited("".join(out), quotes, rejected)

@@ -66,6 +66,134 @@ A is the team that speaks first: PRO unless you pass `--first con`, PF's coin to
 
 Judges give a winner, speaker points (25–30) for every seat, and a reason.
 
+## Evidence and citations: Scythe cards
+
+Give the debaters Scythe cards to quote. Use a folder of card files, as in a team's record (`cards/<n>.md`):
+
+```bash
+.venv/bin/python debate.py "We should ban mass surveillance" ollama:qwen3:8b ollama:qwen3:8b --judge ollama:qwen3:8b --format pf --cards cards/surveillance
+```
+
+Or use a team's Scythe server: `--scythe`, with `SCYTHE_URL` and `SCYTHE_TOKEN` set. Both teams get the same 12 most relevant cards (`--card-limit`).
+
+Citations work the way Scythe's case editor reads cards. The code is bloom-debater's [`debater/scythe.py`](../bloom-debater/debater/scythe.py), shared by both projects.
+
+- **Debaters quote a card word for word,** marked like this: `“exact words” [#12]`.
+- **Every quote is checked against the card.** If the words are exact, or differ only in spacing, quote marks or case, they count. If a few words differ (90% similar or more), the card's real words replace the model's. Anything else is thrown out: its words stay in the speech as the speaker's own claim, and the quote is counted as one no card holds.
+- **One to one:** each turn's `token_map` lists every token of the text. A quoted token gives its card and the UTF-16 range of that exact token in the card; any other token gives no card. Tests check that each mapped range reads back as the same token.
+- **Scythe-ready:** each turn's `case_markdown` writes its quotes as Scythe read lines, `[“words”](/#/cards/12?words=33-60)`, which a Scythe server accepts into a case.
+- **The other team and the judges see each quote with its card number.** Judges are told that quoted words were checked and everything else is the speaker's own.
+
+**Metrics,** per turn, per seat, per team and for the whole round, printed as a table and saved in the JSON:
+
+| Metric | Meaning |
+|---|---|
+| Tokens, quoted from cards | Tokens in the turn, and how many read a card's exact words |
+| Quotes: exact, normalized, repaired | Quotes that matched as written, after evening out spacing and quote marks, or after the card's words replaced a few of the model's |
+| Quotes no card holds | Quotes thrown out |
+| Numbers without a card | Numbers in the speaker's own words that appear in none of the cards: a check for invented statistics |
+| Seconds, tokens/s, first token | Speed of each turn |
+
+To make cards from Wikipedia pages bloom-debater has already fetched (no network):
+
+```bash
+.venv/bin/python scripts/cards_from_wikipedia.py surveillance Snowden --out cards/surveillance
+```
+
+## Speaking and listening
+
+```bash
+.venv/bin/python debate.py "We should ban mass surveillance" ollama:qwen3:8b human --format pf --cards cards/surveillance --speak --listen
+```
+
+**`--speak`** reads every turn aloud as it is written, in a different voice for each seat. It uses [Kokoro-82M](https://huggingface.co/mlx-community/Kokoro-82M-bf16), about 330 MB, run on this Mac with MLX.
+
+- A turn starts being spoken once its first sentence is written, and the next turn is written while this one is heard. A 600-word speech takes under a minute to write and four to say, so after the first sentence listeners only wait when a model is slower than speech.
+- What is said is the transcript, word for word. Sentences are passed on only once they can't change: whole, outside any open quote, within the word limit, and with their quotes already checked against the cards. Each turn records `spoken_matches_text`.
+- The round is saved as audio (`.m4a`, or `.wav` without ffmpeg) with WebVTT captions (`.vtt`), so the recording and the transcript line up sentence by sentence.
+- `--speak silent` keeps the timing without sound, and `--speak none` only makes the recording. `--voice-speed 1.2` speaks faster.
+
+**`--listen`** lets a person speak their turns instead of typing. It uses [Whisper large-v3-turbo](https://huggingface.co/mlx-community/whisper-large-v3-turbo), about 1.6 GB, also local.
+
+- The microphone is cut into phrases at the speaker's pauses, and each phrase is transcribed while they say the next. Words appear about a second behind the voice, and the whole turn is ready a fraction of a second after they press Enter.
+- To quote a card aloud, say "card 941 says, quote, an electronic police state, end quote". It is written `Card [#941] says, “an electronic police state”` and checked like any other quote.
+- The first time, macOS asks to let your terminal use the microphone.
+
+Both models are fetched once from Hugging Face, as safetensors only.
+
+## Debating live in the browser
+
+A Django server runs rounds and a web page follows them: you hear the models, speak or type your turns, and watch each turn's quotes checked against the cards as it happens.
+
+```bash
+.venv/bin/python server/manage.py runserver 127.0.0.1:8765 --noreload
+```
+
+Open <http://localhost:8765> in Chrome, Safari or Firefox. Choose a motion and format, put yourself in a seat, then start. The browser asks for the microphone the first time you speak. (`--noreload`: otherwise editing a file restarts the server and ends a live round.)
+
+**One local model, given cards turn by turn.** The server runs one quantized model on this computer: `qwen3:8b` in Ollama (4-bit, Q4_K_M) unless `DEBATE_MODEL` names another. No other model client is reachable from the page. Each seat is that model or you.
+
+Rather than every card in every prompt, each turn gets the few cards that best fit it: by default 4 of the 40 cards most relevant to the motion, chosen by the motion and the last two turns. They go in the turn's own message, after the part every seat shares, so Ollama's prompt cache still covers the rules and the transcript. Quotes are still checked against all 40. The judge reads only the cards the round quoted. A first speech's prompt is about 900 tokens this way, not 2,000.
+
+**Hearing it start quickly**
+- The model loads when the server starts and stays loaded (`DEBATE_KEEP_ALIVE`, 30 minutes).
+- While you fill in the form, the model already reads the first speech's prompt, so on Start the first speech begins writing at once.
+- The moderator's voice names each speech and cross-examination as it begins, before the model has written a word.
+- Until the first sentence comes, the status line counts the seconds the model has been reading.
+
+Measured on a MacBook Air (M3) on battery in Low Power Mode, where qwen3:8b writes about 4 tokens a second: the first sound came 3.7 s after Start, and the first sentence of the speech was playing at 6.9 s. Without the per-turn cards or the warm-up, nothing could be heard for over 45 s. Plugged in, the model writes 2–3 times faster.
+
+**Stop** hangs up on Ollama mid-prompt or mid-sentence. The round ends within half a second, with what was said saved and recorded.
+
+**The page**
+- Each model turn appears sentence by sentence as it's written, and is heard a sentence at a time. The sentence being heard is underlined.
+- When the turn is done, its text settles with each checked quote underlined. Click a quote, or its card number, to open the card at exactly those words.
+- On your turn a panel opens at the foot of the page, with a clock and a microphone level. The microphone waits until the last sentence has been heard. Whisper writes down what you say as you pause; check it, change anything misheard, and send. (Or type.)
+- A finished round shows the verdict, the citation and speed table, the spoken timings, and the recording with captions. Past rounds are under **Rounds**; the files are the same ones the command line writes in `runs/`.
+
+**How it's built.** The server is laid out like Scythe's: Django with [Django Ninja](https://django-ninja.dev) for a typed API at `/api/`, and the web app (plain HTML, CSS and JavaScript modules, no build step) served from `web/` on the same origin.
+
+| Scythe | Here |
+|---|---|
+| `scythe_site/` settings, URLs, `web.py` serving the app | `server/debate_site/`: settings from the environment, `web.py` |
+| `scythe/api.py` NinjaAPI and exception handlers | `server/arena/api.py` |
+| `scythe/routers/*`, `schemas.py` | `server/arena/routers/` (catalog, cards, debates), `schemas.py` |
+| the record (git) store | `server/arena/store.py`: rounds as files in `runs/` |
+| live rounds that wait on the service for the next change | `server/arena/live.py`: a round's numbered event log, streamed as server-sent events |
+| `frontend/src/lib`, `pages`, `components`, hash routes | `web/js/lib`, `pages`, `components`, routes `#/`, `#/rounds`, `#/debates/<id>` |
+
+**A live round** runs on its own thread. Everything it does goes into the round's event log, numbered from 0:
+
+- a turn starting, and each sentence as it's written;
+- each sentence's audio;
+- each finished turn, with its quotes;
+- your turn coming up;
+- the result.
+
+The page follows the log with `GET /api/debates/<id>/events?after=<n>`, so a reload or a second tab picks up where it left off. The page sends back:
+
+- your microphone, as 16 kHz PCM in quarter-second pieces (`POST …/mic`, then `…/mic/done`);
+- your turn's text (`POST …/answer`);
+- when each sentence starts playing (`POST …/played`), which is how the round measures how long listeners sat in silence.
+
+One round runs at a time, because the models and voices share the GPU. The model, the voice and Whisper load when the server starts.
+
+**Safety**
+- The server answers only localhost (`ALLOWED_HOSTS`), and only to requests carrying its page's `X-Debate` header. Set `DEBATE_TOKEN` to require a bearer token instead.
+- A request can only choose `human` or the server's one model. Never another client, a command or a Python path: those are for the command line.
+
+**Settings** (environment): `DEBATE_MODEL` (`ollama:qwen3:8b`), `DEBATE_KEEP_ALIVE` (`30m`), `DEBATE_RUNS`, `DEBATE_CARDS` (one folder per card set), `DEBATE_WEB_ROOT`, `DEBATE_TOKEN`, `OLLAMA_URL`, `DEBATE_PRELOAD=0`, and `DEBATE_DEMO=1`. The demo setting adds canned models that stream instantly, for working on the page without a GPU.
+
+**Tests:** `cd server && ../.venv/bin/python -m pytest -q tests`.
+
+## Speed
+
+- **One shared prompt.** Every prompt in a round, for debaters and judges alike, is the same up to the newest turn in the transcript, and only its last lines say whose turn it is and what to do. Ollama keeps the last prompt cached, so each turn reads only what's new. In a measured round, later turns read 3,000 to 7,500 prompt tokens in 1 to 3 seconds; the first, cold, read 2,000 in 11.
+- **Warm start.** While the voices load, each Ollama model is loaded and reads the rules and cards, so the first turn doesn't wait for that.
+- **Streaming with an early stop.** The harness hangs up once a turn is well past its word limit, because words past the limit aren't heard.
+- **Measured.** Each turn records its seconds, time to first token, output tokens and tokens per second, plus the prompt tokens Ollama actually read. With `--speak`, the round records when each turn's first sound came, and how long listeners heard nothing while a model was still writing.
+- **Retrieving cards is not the slow part.** Loading 1,028 card files takes 0.06 s and ranking them 0.02 s.
+
 ## Other options
 
 | Option | Effect |
@@ -89,6 +217,7 @@ for kind, item in d.stream("We should ban homework"):
 - `Debate` is a Runnable, so `.invoke`, `.stream`, `.batch`, callbacks, tags and LangSmith tracing all work. Each speech shows in a trace under its seat, such as "PRO 2 rebuttal".
 - `d.graph` is the compiled LangGraph. Draw it with `d.graph.get_graph().draw_mermaid()`, or drive a person's turns yourself: the graph returns an `__interrupt__` and you resume it with `Command(resume=their_words)`.
 - To make your own format, put `Speech`, `Crossfire` and `Huddle` segments in a `Format`.
+- `cards=` gives both sides Scythe cards. Add `retrieve=4` to give each turn only the 4 that best fit it, as the web server does. `d.warm(motion)` has local models read the first speech's prompt ahead of time. `d.cancel()`, from another thread, stops the round mid-turn: the result has `"stopped": True`.
 
 ## How it is built on LangChain
 

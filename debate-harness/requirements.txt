@@ -4,4 +4,13 @@ langgraph>=1.3
 langchain-ollama
 langchain-openai
 pytest
+# The live web server (server/):
+django>=6.0,<6.2
+django-ninja>=1.7
 # Add the package for any other provider you use, such as langchain-anthropic.
+# For --speak and --listen (Apple silicon):
+mlx-audio>=0.6
+misaki[en]>=0.9
+mlx-whisper>=0.4
+sounddevice>=0.5
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl

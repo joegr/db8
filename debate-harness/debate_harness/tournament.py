@@ -24,7 +24,7 @@ def tournament(models: list, motions: list[str], judges: list, format: str | For
     results = []
     for k, (motion, pro, con) in enumerate(games, 1):
         d = Debate(pro, con, judges, fmt, **debate_options)
-        key = json.dumps([motion, d.labels, d.judge_labels, dataclasses.asdict(fmt), d.first, evidence,
+        key = json.dumps([motion, d.labels, d.judge_labels, dataclasses.asdict(fmt), d.first, evidence, sorted(d.cards),
                           str(prompts.DEBATER), str(prompts.JUDGE), prompts.SPEAK, prompts.ASK, prompts.ANSWER, prompts.NOTE],
                          sort_keys=True, default=str)
         path = Path(out) / f"{slug(motion)}-{hashlib.sha256(key.encode()).hexdigest()[:10]}.json" if out else None

@@ -7,6 +7,8 @@ pytest
 # The live web server (server/):
 django>=6.0,<6.2
 django-ninja>=1.7
+# So live rounds can be resumed (needs Redis 8 running; without it they just can't be):
+langgraph-checkpoint-redis>=0.7
 # Add the package for any other provider you use, such as langchain-anthropic.
 # For --speak and --listen (Apple silicon):
 mlx-audio>=0.6

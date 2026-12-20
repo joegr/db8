@@ -5,7 +5,7 @@ from django.http import FileResponse, HttpRequest, HttpResponse, StreamingHttpRe
 from ninja import Router, Status
 from ninja.errors import HttpError
 
-from .. import live, store
+from .. import live, memory, store
 from ..schemas import AnswerIn, DebateIn, PlayedIn
 from .cards import card_set
 
@@ -22,7 +22,7 @@ def _live(id: str) -> live.Round:
 @router.get("/debates")
 def list_debates(request: HttpRequest):
     r = live.current()
-    return {"live": r.summary() if r else None, "rounds": store.summaries()}
+    return {"live": r.summary() if r else None, "rounds": store.summaries(), "unfinished": live.unfinished(), "memory": memory.status()}
 
 
 def _pool(body: DebateIn) -> list[dict]:
@@ -43,6 +43,12 @@ def warm(request: HttpRequest, body: DebateIn):
     return Status(202, {"warming": live.warm(body, _pool(body))})
 
 
+@router.post("/debates/{id}/resume", response={201: dict})
+def resume(request: HttpRequest, id: str):
+    """Go on with a round the server stopped in the middle of (GET /debates lists them as unfinished)."""
+    return Status(201, live.resume(id).summary())
+
+
 @router.get("/debates/{id}")
 def one(request: HttpRequest, id: str, tokens: bool = False):
     """A round as it stands: finished, or still going (its turns so far)."""
@@ -52,7 +58,13 @@ def one(request: HttpRequest, id: str, tokens: bool = False):
                                "notes": [], "ballots": []}), "live": r.summary()}
         out["notes"] = [n for n in out.get("notes", []) if not r.persons or n["side"] in r.persons]
     else:
-        out = {**store.read(id), "live": None}
+        kept = next((x for x in live.unfinished() if x["id"] == id), None)
+        try:
+            out = {**store.read(id), "live": None, "unfinished": kept is not None}
+        except store.NotFound:
+            if not kept:
+                raise
+            out = {**kept, "transcript": [], "notes": [], "ballots": [], "live": None, "unfinished": True}      # cut off in its first turn
     out["transcript"] = [x if tokens else live.public(x) for x in out.get("transcript", [])]
     out["recording"] = f"/api/debates/{id}/recording" if store.recording(id) else None
     out["captions"] = f"/api/debates/{id}/captions" if store.captions(id) else None

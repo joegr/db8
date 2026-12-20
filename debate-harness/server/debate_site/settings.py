@@ -9,6 +9,7 @@ debater's own computer, next to Ollama and the voices, and answers only to local
   DEBATE_MODEL          the one local model rounds use, quantized, in Ollama (ollama:qwen3:8b)
   DEBATE_KEEP_ALIVE     how long Ollama keeps it loaded between turns and rounds (30m)
   ALLOWED_HOSTS         comma-separated (localhost, 127.0.0.1, [::1])
+  DEBATE_REDIS_URL      where live rounds are kept so they can be resumed (redis://127.0.0.1:6379/0); empty for nowhere
   DEBATE_PRELOAD        0 to load the voice and Whisper only when a round first needs them
   DEBATE_DEMO           1 to add canned demo models, for working on the page without a GPU
   DEBUG                 1 for Django's debug pages
@@ -63,6 +64,7 @@ TOKEN = env("DEBATE_TOKEN")
 DEMO = env_bool("DEBATE_DEMO", False)
 PRELOAD = env_bool("DEBATE_PRELOAD", True)      # load the voice and Whisper as the server starts
 OLLAMA_URL = env("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+REDIS_URL = os.environ.get("DEBATE_REDIS_URL", "redis://127.0.0.1:6379/0").strip()      # database 0: Redis searches no other
 MODEL = env("DEBATE_MODEL", "ollama:qwen3:8b")           # one quantized local model: no other model clients here
 KEEP_ALIVE = env("DEBATE_KEEP_ALIVE", "30m")
 

@@ -38,6 +38,14 @@ def read(id: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def over(id: str) -> bool:
+    """Whether a round ran to its end (or was stopped), rather than being cut off."""
+    try:
+        return bool(read(id).get("over"))
+    except (NotFound, ValueError):
+        return False
+
+
 def recording(id: str) -> Path | None:
     p = path(id)
     return next((p.with_suffix(s) for s in (".m4a", ".wav") if p.with_suffix(s).exists()), None)

@@ -42,8 +42,10 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(live, "_rounds", {})
     with override_settings(RUNS=runs, CARDS=tmp_path / "cards", TOKEN="", MODEL="ollama:fake:1b"):
         yield Client(headers={"X-Debate": "1"})
-    for r in live._rounds.values():         # nothing left running
-        r.stop()
+        for r in live._rounds.values():     # nothing left running, while these settings still hold: it writes to RUNS
+            if not r.finished:
+                r.stop()
+            r.thread.join(10)
 
 
 def body(**kw):

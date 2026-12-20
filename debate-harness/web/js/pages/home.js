@@ -17,6 +17,9 @@ export async function homePage(root) {
     root.append(h('p.error', {}, h('span.live-dot', {}), 'A round is going on: ', h('a', { href: `#/debates/${debates.live.id}` }, debates.live.motion),
       '. One round runs at a time.'))
   }
+  for (const r of debates.live ? [] : debates.unfinished.slice(0, 1)) {
+    root.append(h('p.error', {}, 'The server stopped in the middle of a round: ', h('a', { href: `#/debates/${r.id}` }, r.motion), '. You can resume it.'))
+  }
   if (models.error) root.append(h('p.error', {}, models.error, '. Start it, then reload.'))
 
   const choices = models.models
@@ -125,7 +128,8 @@ export async function homePage(root) {
       h('label', {}, listen, 'Speak my turns (else type them)')),
     h('div.row.small', {}, 'Voice speed', speed, speedOut)),
   errorBox,
-  h('div.row', {}, start))
+  h('div.row', {}, start),
+  debates.memory.ok ? null : h('p.small.muted', {}, `If the server stops, this round can’t be resumed: ${debates.memory.why}.`))
 
   root.append(h('section.gap', {}, h('h1', {}, 'New round'), form))
   form.addEventListener('change', warmSoon)

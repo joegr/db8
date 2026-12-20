@@ -12,6 +12,9 @@ voiced here by Kokoro, a sentence at a time, and played by the browser, which sa
 (POST …/played): that is how the round measures how long listeners waited in silence.
 
 One round runs at a time: the models and voices share one GPU.
+
+With Redis running, a round is also copied there as it goes (memory.py), so one cut off by the server stopping can be
+resumed: the finished turns stand, and the turn under way is taken again.
 """
 from __future__ import annotations
 
@@ -31,7 +34,7 @@ from debate_harness.formats import FORMATS
 from debate_harness.output import save
 from debate_harness.voice import MLX, RATE, BETWEEN_TURNS, person_audio, save_recording, speakable, wav_bytes
 
-from . import store
+from . import memory, store
 
 log = logging.getLogger("arena.live")
 
@@ -66,11 +69,45 @@ def start(body, cards: list[dict], card_set: str | None) -> "Round":
     with _lock:
         if (r := current()):
             raise Busy(r.id)
-        r = Round(store.new_id(body.motion), body, cards, card_set)
-        _rounds[r.id] = r
-        for old in [k for k, x in _rounds.items() if x.finished][:-5]:      # keep a few finished ones to replay
-            _rounds.pop(old, None)
+        r = _keep(Round(store.new_id(body.motion), body, cards, card_set))
+        r.memory.begin({"body": body.dict(), "cards": cards, "card_set": card_set})
     r.thread.start()
+    return r
+
+
+def resume(id: str) -> "Round":
+    """Pick up a round the server stopped in the middle of, from what Redis kept of it."""
+    from .schemas import DebateIn
+    store.path(id)                                  # only ids this server makes
+    with _lock:
+        if (r := current()):
+            raise Busy(r.id)
+        saved = None if store.over(id) else memory.Memory(id).load()
+        if saved is None:
+            raise store.NotFound(id)
+        setup = saved["setup"]
+        r = _keep(Round(id, DebateIn(**setup["body"]), setup["cards"], setup["card_set"], saved))
+    r.thread.start()
+    return r
+
+
+def unfinished() -> list[dict]:
+    """Rounds that can be resumed: kept in Redis, and not running here."""
+    out = []
+    for x in memory.unfinished():
+        if (r := get(x["id"])) and not r.finished:
+            continue
+        if store.over(x["id"]):                     # it ended while Redis was away, so its copy stayed behind
+            memory.Memory(x["id"]).forget()
+        else:
+            out.append(x)
+    return out
+
+
+def _keep(r: "Round") -> "Round":
+    _rounds[r.id] = r
+    for old in [k for k, x in _rounds.items() if x.finished][:-5]:      # keep a few finished ones to replay
+        _rounds.pop(old, None)
     return r
 
 
@@ -169,7 +206,7 @@ def public(e: dict) -> dict:
 
 
 class Round:
-    def __init__(self, id: str, body, cards: list[dict], card_set: str | None):
+    def __init__(self, id: str, body, cards: list[dict], card_set: str | None, saved: dict | None = None):
         self.id, self.body, self.cards, self.card_set = id, body, cards, card_set
         self.path = store.path(id)
         self.events: list[dict] = []
@@ -188,8 +225,9 @@ class Round:
         pro = [resolve_spec(s) for s in body.pro]
         con = [resolve_spec(s) for s in body.con]
         judges = [resolve_spec(s) for s in body.judges]
+        self.memory = memory.Memory(id, on_lost=lambda: self.emit("status", text="Redis stopped, so this round can't be resumed if the server stops too."))
         self.debate = Debate(pro, con, judges, body.format, first=body.first, on_human=self._person, cards=cards, live=True,
-                             retrieve=body.per_turn)
+                             retrieve=body.per_turn, checkpointer=self.memory.saver)
         self.by_id = {c["id"]: c for c in cards}
         self.sections: set[str] = set()
         self.labels = dict(self.debate.labels)
@@ -201,7 +239,30 @@ class Round:
         self.gaps: list[dict] = []
         self.last_end: float | None = None
         self.synth_s = 0.0
+        self.resumed = saved is not None
+        self.config = {"configurable": {"thread_id": memory.thread(id)}}
+        if saved:
+            self._recall(saved)
         self.thread = threading.Thread(target=self._run, name=f"round {id}", daemon=True)
+
+    def _recall(self, saved: dict):
+        """Take up what Redis kept. The debate's own checkpoint decides which turns are finished; sentences spoken in
+        the turn that was cut off are dropped, since it is taken again."""
+        self.events = saved["events"]
+        self.begun = self.memory.saver.load(memory.thread(self.id))     # False: stopped before the first turn began
+        values = self.debate.graph.get_state(self.config).values if self.begun else {}
+        items = sum(len(values.get(k) or []) for k in ("transcript", "notes", "ballots"))
+        last = max(saved["said"], default=-1) + 1
+        at = saved["settled"].get(items) or {"n": last if items else 0, "timing": {}}
+        self.n = last                               # new sentences never take an old one's number
+        self.parts = {n: p for n, p in saved["parts"].items() if n < at["n"] and (store.sentences(self.id) / f"{n}.wav").exists()}
+        timing = at["timing"]
+        self.turns, self.gaps, self.synth_s = timing.get("turns", {}), timing.get("gaps", []), timing.get("synth_s", 0.0)
+        self.sections = set(timing.get("sections", []))
+        if self.speak:
+            for n, w in sorted(saved["said"].items()):      # of a finished turn, but not voiced in time
+                if n < at["n"] and n not in self.parts:
+                    self.to_say.put((n, w["id"], w["seat"], w["text"], None, w["person"]))
 
     # ---------------------------------------------------------------- the log
     @property
@@ -210,7 +271,9 @@ class Round:
 
     def emit(self, event: str, **data):
         with self.cond:
-            self.events.append({"seq": len(self.events), "event": event, "at": round(time.time(), 3), **data})
+            e = {"seq": len(self.events), "event": event, "at": round(time.time(), 3), **data}
+            self.events.append(e)
+            self.memory.event(e)
             self.cond.notify_all()
 
     def after(self, seq: int, timeout: float) -> list[dict]:
@@ -228,8 +291,10 @@ class Round:
         gen = None
         try:
             self.state = "loading"
-            self.emit("status", text="Loading the models" + (" and voices" if self.speak or self.listen else "") + "…")
-            warming = threading.Thread(target=self.debate.warm, args=(self.body.motion,), daemon=True)
+            resuming = self.resumed and self.begun
+            self.emit("status", text="Picking up where the round stopped…" if resuming else
+                      "Loading the models" + (" and voices" if self.speak or self.listen else "") + "…")
+            warming = threading.Thread(target=self._reload if resuming else self.debate.warm, args=() if resuming else (self.body.motion,), daemon=True)
             warming.start()                         # the model reads the rules and cards while the voices load
             if self.speak:
                 self.synth = kokoro(self.body.voice_speed)
@@ -241,7 +306,7 @@ class Round:
             if self.stopping:
                 return
             self.state = "running"
-            gen = self.debate.stream({"motion": self.body.motion})
+            gen = self.debate.stream(None if resuming else {"motion": self.body.motion}, self.config)
             for kind, x in gen:
                 if self.stopping:
                     break
@@ -258,12 +323,21 @@ class Round:
                 gen.close()
             self._finish()
 
+    def _reload(self):
+        """A resumed round's model, loaded while the voices are. Only a head start, so a failure waits for its turn."""
+        if settings.MODEL in [*self.body.pro, *self.body.con, *self.body.judges]:
+            try:
+                load_model()
+            except Exception:
+                log.exception("loading %s ahead of time failed", settings.MODEL)
+
     def _event(self, kind: str, x: Any):
         if kind == "start":
             self.result = x
             x.update(id=self.id, card_set=self.card_set, person=sorted(self.persons))
             fmt = FORMATS[self.body.format]
-            self.emit("start", motion=x["motion"], format=fmt.name, format_title=fmt.title, seats=x["seats"],
+            again = {"items": [public(e) for e in x["transcript"] + x["ballots"]] + [n for n in x["notes"] if self._may_see(n)]} if self.resumed else {}
+            self.emit("resumed" if self.resumed else "start", **again, motion=x["motion"], format=fmt.name, format_title=fmt.title, seats=x["seats"],
                       first=x["first"], person=sorted(self.persons), speak=self.speak, listen=self.listen,
                       card_set=self.card_set, per_turn=self.debate.retrieve, pool=len(self.cards),
                       cards=[] if self.debate.retrieve else [card_view(c) for c in self.cards])
@@ -284,13 +358,17 @@ class Round:
         elif kind == "result":
             self.result = x
         else:                                       # a finished turn, note or ballot
-            if kind == "note" and self.persons and x["side"] not in self.persons:
-                pass                                # the other team's notes are private
-            else:
+            if kind != "note" or self._may_see(x):
                 self.emit("item", kind=kind, item=public(x))
             if kind == "ballot" and self.speak and x.get("winner"):
                 self._say(f"{x['judge'].split(':')[-1]} votes {x['winner'].upper()}. {x.get('reason', '')}", "", "verdict")
             save(self.result, self.path)            # after every turn, so stopping early loses nothing
+            self.memory.settled(sum(len(self.result[k]) for k in ("transcript", "notes", "ballots")), self.n,
+                                {"turns": self.turns, "gaps": self.gaps, "synth_s": self.synth_s, "sections": sorted(self.sections)})
+
+    def _may_see(self, note: dict) -> bool:
+        """A team's notes are private: a person sees only their own side's."""
+        return not self.persons or note["side"] in self.persons
 
     def _announce(self, x: dict):
         """The moderator names each speech, and each cross-examination as it opens: heard at once, while the model
@@ -322,7 +400,9 @@ class Round:
             seq = len(self.events)
             self.waiting = {**turn, "listen": self.listen and turn.get("kind") != "ballot", "turn_id": seq}
             self.state = "waiting"
-            self.events.append({"seq": seq, "event": "your_turn", "at": round(time.time(), 3), **self.waiting})
+            e = {"seq": seq, "event": "your_turn", "at": round(time.time(), 3), **self.waiting}
+            self.events.append(e)
+            self.memory.event(e)
             self.cond.notify_all()
         said = self.answers.get()
         self.waiting = None
@@ -334,8 +414,7 @@ class Round:
         self.emit("answered", seat=turn["seat"], text=said)
         if self.speak and turn.get("kind") != "ballot":    # the recording has both sides: the person's own voice
             audio = person_audio(np.concatenate(self.spoken)) if self.spoken else None
-            n, self.n = self.n, self.n + 1
-            self.to_say.put((n, f"{turn['seat']} {turn.get('kind', 'speech')}", turn["seat"], said, audio if audio is not None and len(audio) else None, True))
+            self._say(said, turn["seat"], f"{turn['seat']} {turn.get('kind', 'speech')}", audio if audio is not None and len(audio) else None, True)
         self.spoken = []
         return said
 
@@ -346,11 +425,13 @@ class Round:
         if self.result is not None:
             if self.speak and self.parts:
                 self.result["voice"] = self._recording()
+            self.result["over"] = True              # nothing left to resume
             save(self.result, self.path)
         self.state = "stopped" if self.stopping else "error" if (self.result or {}).get("error") else "done"
         r = self.result or {}
         self.emit("result", state=self.state, winner=r.get("winner"), error=r.get("error"),
                   ballots=r.get("ballots", []), metrics=r.get("metrics"), voice=r.get("voice"))
+        self.memory.forget()                        # it's over, and in runs/
 
     # ---------------------------------------------------------------- what the browser sends
     def answer(self, text: str, turn_id: int | None = None):
@@ -417,9 +498,10 @@ class Round:
         self.last_end = max(now, self.last_end or 0) + part["seconds"]
 
     # ---------------------------------------------------------------- speech
-    def _say(self, text: str, seat: str, id: str) -> int:
+    def _say(self, text: str, seat: str, id: str, audio: np.ndarray | None = None, person: bool = False) -> int:
         n, self.n = self.n, self.n + 1
-        self.to_say.put((n, id, seat, text, None, False))
+        self.memory.said(n, {"id": id, "seat": seat, "text": text, "person": person})
+        self.to_say.put((n, id, seat, text, audio, person))
         return n
 
     def audio(self, n: int) -> bytes:
@@ -444,6 +526,7 @@ class Round:
                     (folder / f"{n}.wav").write_bytes(wav_bytes(audio))
                     self.parts[n] = {"id": id, "seat": seat, "text": speakable(text), "seconds": round(len(audio) / RATE, 3),
                                      "person": person}
+                    self.memory.part(n, self.parts[n])
                     if not person:              # a person's own turn is for the recording, not played back to them
                         self.emit("audio", n=n, id=id, seat=seat, seconds=self.parts[n]["seconds"],
                                   url=f"/api/debates/{self.id}/audio/{n}")

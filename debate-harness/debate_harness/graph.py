@@ -427,21 +427,32 @@ class Debate(Runnable):
 
     # ------------------------------------------------------------ running it
 
-    def stream(self, input: str | dict, config: dict | None = None, **_) -> Iterator[tuple[str, Any]]:
-        given = input if isinstance(input, dict) else {"motion": input}
+    def stream(self, input: str | dict | None, config: dict | None = None, **_) -> Iterator[tuple[str, Any]]:
+        """The round's events as they happen. With input None, pick up the round whose thread_id `config` names, from
+        its last finished step (give Debate a checkpointer that outlives the process): "start" then carries what was
+        already said, and a turn that was cut off is taken again."""
+        resuming = input is None
         config = dict(config or {})
         config["configurable"] = {**config.get("configurable", {}), "thread_id": config.get("configurable", {}).get("thread_id") or str(uuid.uuid4())}
         config.setdefault("recursion_limit", 1000)
+        before = self.graph.get_state(config) if resuming else None
+        if resuming and not before.values:
+            raise ValueError("there is no round to resume under that thread_id")
+        given = before.values if resuming else input if isinstance(input, dict) else {"motion": input}
         result = {"motion": given["motion"], "format": self.format.name, "first": self.first, "pro": self.team_label["pro"],
                   "con": self.team_label["con"], "seats": dict(self.labels), "transcript": [], "notes": [], "ballots": [],
                   "winner": None, "error": None, "evidence": given.get("evidence") or "", "cards": list(self.cards), "retrieve": self.retrieve}
+        if resuming:
+            result.update({k: list(given.get(k) or []) for k in ("transcript", "notes", "ballots")}, winner=given.get("winner"))
         yield "start", result
         step: Any = {"motion": given["motion"], "evidence": given.get("evidence") or "", "transcript": [], "notes": [], "ballots": [], "winner": None}
-        while True:
+        if resuming:
+            step = None                         # go on from the checkpoint; a person's turn that was open opens again
+        while not resuming or before.next:
             try:
                 # "tasks" says when each node starts (for progress messages); "updates" carries what it produced.
                 modes = ["tasks", "updates"] + (["custom"] if self.live else [])
-                for mode, data in self.graph.stream(step, config, stream_mode=modes):
+                for mode, data in self.graph.stream(step, config, stream_mode=modes, durability="sync"):
                     if mode == "custom":            # a turn as it is written (live=True)
                         yield "say", data
                         continue

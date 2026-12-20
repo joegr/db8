@@ -541,3 +541,30 @@ def test_a_persons_turns_are_in_the_recording_in_their_own_voice_or_their_typed_
 def tmp_path_factory_dir():
     import tempfile
     return Path(tempfile.mkdtemp())
+
+
+def test_a_round_resumes_from_its_checkpoint():
+    from langgraph.checkpoint.memory import InMemorySaver
+    saver, config = InMemorySaver(), {"configurable": {"thread_id": "r1"}}
+
+    class Gone(BaseException):
+        """The process dies while a person is thinking."""
+
+    def vanish(turn):
+        raise Gone
+    first = Debate(speaker("a"), "human", [pro_wins], format="quick", on_human=vanish, checkpointer=saver)
+    with pytest.raises(Gone):
+        first.invoke(MOTION, config)
+    asked, seen = [], []
+    again = Debate(speaker("a", seen), "human", [pro_wins], format="quick", checkpointer=saver,
+                   on_human=lambda turn: asked.append(turn["seat"]) or f"Answer {len(asked)}.")
+    events = list(again.stream(None, config))
+    assert events[0][0] == "start" and [e["seat"] for e in events[0][1]["transcript"]][:1] == ["PRO 1"]
+    r = events[-1][1]
+    assert [e["seat"] for e in r["transcript"]] == ["PRO 1", "CON 1", "PRO 1", "CON 1"] and r["winner"] == "pro"
+    assert [e["text"] for e in r["transcript"] if e["seat"] == "CON 1"] == ["Answer 1.", "Answer 2."]
+    assert len(seen) == 1                                   # PRO's first speech isn't given again
+    done = list(again.stream(None, config))                 # a finished round has nothing left to do
+    assert [k for k, _ in done] == ["start", "result"] and len(done[-1][1]["transcript"]) == 4 and len(asked) == 2
+    with pytest.raises(ValueError):
+        list(again.stream(None, {"configurable": {"thread_id": "never"}}))

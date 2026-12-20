@@ -151,6 +151,22 @@ Measured on a MacBook Air (M3) on battery in Low Power Mode, where qwen3:8b writ
 - On your turn a panel opens at the foot of the page, with a clock and a microphone level. The microphone waits until the last sentence has been heard. Whisper writes down what you say as you pause; check it, change anything misheard, and send. (Or type.)
 - A finished round shows the verdict, the citation and speed table, the spoken timings, and the recording with captions. Past rounds are under **Rounds**; the files are the same ones the command line writes in `runs/`.
 
+**If the server stops mid-round,** you can go on from where it was, as long as Redis is running:
+
+```bash
+brew install redis
+brew services run redis
+```
+
+(`brew services start redis` also starts it whenever you log in. Homebrew's Redis answers only this computer, and includes the search and JSON modules LangGraph needs. Other builds need Redis 8 or later.)
+
+- An open page waits for the server and then offers **Resume**. So does **Rounds**, for any round that was cut off.
+- The finished turns stand, and the turn under way starts again: a sentence half written, or speech you hadn't sent, is lost. Words typed on a page you left open are still in the box.
+- The recording covers the whole round, before and after.
+- Redis holds a round only while it's unfinished: the request that started it, its cards, its event log, the sentences spoken, and LangGraph's checkpoint. They're deleted when the round ends, because `runs/` has it, and expire after a week if nobody resumes it.
+- Without Redis, rounds run just the same but can't be resumed, and the form says so. If Redis stops mid-round, the round goes on.
+- Redis writes to disk every few minutes, so a power cut can lose the latest turns.
+
 **How it's built.** The server is laid out like Scythe's: Django with [Django Ninja](https://django-ninja.dev) for a typed API at `/api/`, and the web app (plain HTML, CSS and JavaScript modules, no build step) served from `web/` on the same origin.
 
 | Scythe | Here |
@@ -160,6 +176,7 @@ Measured on a MacBook Air (M3) on battery in Low Power Mode, where qwen3:8b writ
 | `scythe/routers/*`, `schemas.py` | `server/arena/routers/` (catalog, cards, debates), `schemas.py` |
 | the record (git) store | `server/arena/store.py`: rounds as files in `runs/` |
 | live rounds that wait on the service for the next change | `server/arena/live.py`: a round's numbered event log, streamed as server-sent events |
+| (Scythe has nothing like it) | `server/arena/memory.py`: an unfinished round's copy in Redis |
 | `frontend/src/lib`, `pages`, `components`, hash routes | `web/js/lib`, `pages`, `components`, routes `#/`, `#/rounds`, `#/debates/<id>` |
 
 **A live round** runs on its own thread. Everything it does goes into the round's event log, numbered from 0:
@@ -182,9 +199,9 @@ One round runs at a time, because the models and voices share the GPU. The model
 - The server answers only localhost (`ALLOWED_HOSTS`), and only to requests carrying its page's `X-Debate` header. Set `DEBATE_TOKEN` to require a bearer token instead.
 - A request can only choose `human` or the server's one model. Never another client, a command or a Python path: those are for the command line.
 
-**Settings** (environment): `DEBATE_MODEL` (`ollama:qwen3:8b`), `DEBATE_KEEP_ALIVE` (`30m`), `DEBATE_RUNS`, `DEBATE_CARDS` (one folder per card set), `DEBATE_WEB_ROOT`, `DEBATE_TOKEN`, `OLLAMA_URL`, `DEBATE_PRELOAD=0`, and `DEBATE_DEMO=1`. The demo setting adds canned models that stream instantly, for working on the page without a GPU.
+**Settings** (environment): `DEBATE_MODEL` (`ollama:qwen3:8b`), `DEBATE_KEEP_ALIVE` (`30m`), `DEBATE_RUNS`, `DEBATE_CARDS` (one folder per card set), `DEBATE_WEB_ROOT`, `DEBATE_TOKEN`, `OLLAMA_URL`, `DEBATE_REDIS_URL` (`redis://127.0.0.1:6379/0`; empty to do without), `DEBATE_PRELOAD=0`, and `DEBATE_DEMO=1`. The demo setting adds canned models that stream instantly, for working on the page without a GPU.
 
-**Tests:** `cd server && ../.venv/bin/python -m pytest -q tests`.
+**Tests:** `cd server && ../.venv/bin/python -m pytest -q tests`. Those for resuming start a Redis of their own, and one kills a server mid-speech; they're skipped if Redis isn't installed.
 
 ## Speed
 
@@ -218,6 +235,7 @@ for kind, item in d.stream("We should ban homework"):
 - `d.graph` is the compiled LangGraph. Draw it with `d.graph.get_graph().draw_mermaid()`, or drive a person's turns yourself: the graph returns an `__interrupt__` and you resume it with `Command(resume=their_words)`.
 - To make your own format, put `Speech`, `Crossfire` and `Huddle` segments in a `Format`.
 - `cards=` gives both sides Scythe cards. Add `retrieve=4` to give each turn only the 4 that best fit it, as the web server does. `d.warm(motion)` has local models read the first speech's prompt ahead of time. `d.cancel()`, from another thread, stops the round mid-turn: the result has `"stopped": True`.
+- `checkpointer=` takes any LangGraph checkpointer. With one that outlives the process, `d.stream(None, {"configurable": {"thread_id": id}})` picks a round up from its last finished step.
 
 ## How it is built on LangChain
 
@@ -226,7 +244,7 @@ for kind, item in d.stream("We should ban homework"):
 | Models | `ChatOllama`, `ChatOpenAI`, `init_chat_model`, or any `Runnable` |
 | Prompts | `ChatPromptTemplate`, with a system and a user message |
 | A debate | A LangGraph `StateGraph`: one node per speech, crossfire, note and judge. Crossfires loop through a conditional edge, and judges fan out in parallel, then join in a tally. |
-| People | LangGraph interrupts, with an in-memory checkpointer |
+| People | LangGraph interrupts, with an in-memory checkpointer; the web server also copies each checkpoint to Redis |
 | Retries | LangGraph `RetryPolicy`: only for empty answers, timeouts, dropped connections and busy servers. A bad request stops the debate unscored. |
 | Ballots | `with_structured_output(Ballot)`, with a fallback to reading the judge's JSON from plain text, for models without structured output |
 

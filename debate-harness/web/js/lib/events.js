@@ -1,13 +1,13 @@
 /**
  * Follow a live round's log: the server sends it as server-sent events, numbered from 0. Read with fetch rather than
  * EventSource so the request can carry the API's headers. If the connection drops, it picks up again from the next
- * number, so nothing is missed or seen twice. Resolves when the round ends ('ended') or is gone ('gone').
+ * number, so nothing is missed or seen twice; onLost() is called while the server doesn't answer. Resolves when the round ends ('ended') or is gone ('gone').
  */
 import { headers } from './api.js'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-export async function follow(id, onEvent, { after = 0, signal } = {}) {
+export async function follow(id, onEvent, { after = 0, signal, onLost } = {}) {
   let seq = after
   let tries = 0
   while (!signal?.aborted) {
@@ -37,6 +37,7 @@ export async function follow(id, onEvent, { after = 0, signal } = {}) {
     } catch (err) {
       if (signal?.aborted) return 'aborted'
     }
+    if (tries >= 2) onLost?.()
     await sleep(Math.min(5000, 400 * 2 ** tries++))
   }
   return 'aborted'

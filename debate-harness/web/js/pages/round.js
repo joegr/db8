@@ -11,9 +11,11 @@ import { follow } from '../lib/events.js'
 import { Mic } from '../lib/mic.js'
 import { player } from '../lib/player.js'
 import { Cards } from '../components/cards.js'
+import { resumeButton } from '../components/resume.js'
 import { footer, renderText } from '../components/turn.js'
 
 const AUTO_SEND = 'debate.autosend'
+const CUT_OFF = 'The server stopped in the middle of this round. The finished turns are kept; the turn under way starts again.'
 const authed = (url) => fetch(url, { headers: headers() })
 
 export async function roundPage(root, id, signal) {
@@ -102,6 +104,11 @@ export async function roundPage(root, id, signal) {
     cards.set(data.card_texts || [])
     const shown = [...(data.transcript || []), ...(data.notes || [])].sort((a, b) => a.segment - b.segment)
     for (const e of shown) (e.kind === 'note' ? note(e) : settle(e))
+    if (data.unfinished) {
+      drawHead([resumeButton(id, () => roundPage(root, id, signal), (msg) => { status.textContent = msg || 'Resuming…' })])
+      status.textContent = CUT_OFF
+      return
+    }
     await finish(data)
     return
   }
@@ -160,6 +167,23 @@ export async function roundPage(root, id, signal) {
         listenBtn.hidden = !speaks || player.unlocked
         drawHead([listenBtn, muteBtn, stopBtn])
         break
+      case 'resumed': {                 // the finished turns stand; whatever else was under way starts again
+        prepared()
+        if (turnUi) draft = { seat: waitingFor?.seat, text: turnUi.text() }
+        closeTurn()
+        toHear.clear()
+        clear(transcript)
+        clear(results)
+        turns.length = 0
+        section = null
+        Object.assign(seats, e.seats)
+        speaks = e.speak
+        listenBtn.hidden = !speaks || player.unlocked
+        drawHead([listenBtn, muteBtn, stopBtn])
+        for (const x of e.items.filter((i) => i.segment !== undefined).sort((a, b) => a.segment - b.segment)) (x.kind === 'note' ? note(x) : settle(x))
+        for (const b of e.items.filter((i) => i.judge)) ballot(b)
+        break
+      }
       case 'status':
         if (/preparing/.test(e.text) && preparing) break        // the counting status says it better
         prepared()
@@ -230,6 +254,7 @@ export async function roundPage(root, id, signal) {
 
   // ------------------------------------------------------------------ your turn
   let turnUi = null
+  let draft = null                      // words not sent when the server stopped: back in the box when the turn opens again
   const closeTurn = () => { turnUi?.close(); turnUi = null; turnBox.hidden = true; waitingFor = null }
 
   function yourTurn(e) {
@@ -245,6 +270,8 @@ export async function roundPage(root, id, signal) {
     const autoSend = h('input', { type: 'checkbox', checked: (() => { try { return localStorage.getItem(AUTO_SEND) !== '0' } catch { return true } })() })
     autoSend.onchange = () => { try { localStorage.setItem(AUTO_SEND, autoSend.checked ? '1' : '0') } catch { /* fine */ } }
     const words = h('textarea', { placeholder: e.listen ? 'What you say appears here; change it if Whisper misheard, then send.' : 'Type your turn.' })
+    if (draft?.seat === e.seat) words.value = draft.text
+    draft = null
     const heardLine = h('p.heard.muted')
     const problem = h('p.error.small', { hidden: true })
     const clock = h('div.clock', {}, e.seconds ? seconds(left) : '')
@@ -321,6 +348,7 @@ export async function roundPage(root, id, signal) {
         hint.textContent = `Written down: ${stats?.audio_s ?? '?'} s of speech, ready ${stats?.ready_after_s ?? '?'} s after you stopped.`
         if (autoSend.checked && spokeHere) send.click()
       },
+      text: () => words.value,
       close: () => { clearInterval(timer); if (listening) mic.stop() },
     }
 
@@ -334,8 +362,22 @@ export async function roundPage(root, id, signal) {
     } else words.focus()
   }
 
-  const ended = await follow(id, handle, { signal })
-  if (ended === 'gone') status.textContent = 'This round is no longer running on the server. Reload to read it.'
+  // If the server stops, this page waits for it; once it's back, the round goes on here from the last event seen.
+  let next = 0
+  const onLost = () => { prepared(); status.textContent = 'The server isn’t answering. Trying again…' }
+  while (await follow(id, (e) => { next = e.seq + 1; handle(e) }, { after: next, signal, onLost }) === 'gone') {
+    prepared()
+    const now = await api('GET', `/debates/${id}`).catch(() => null)
+    if (signal.aborted) return
+    if (now?.live) continue
+    if (!now?.unfinished) { status.textContent = 'This round is no longer running on the server. Reload to read it.'; return }
+    status.textContent = CUT_OFF
+    await new Promise((resolve) => {
+      drawHead([resumeButton(id, resolve, (msg) => { status.textContent = msg || 'Resuming…' })])
+      status.textContent = CUT_OFF
+    })
+    drawHead([listenBtn, muteBtn, stopBtn])
+  }
 }
 
 // ------------------------------------------------------------------ results helpers

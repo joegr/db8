@@ -14,7 +14,7 @@ class ArenaConfig(AppConfig):
         if settings.DEMO:
             from . import demo
             live.LOCAL_MODELS.update(demo.models())
-        if settings.PRELOAD and "runserver" in sys.argv:
+        if settings.PRELOAD and settings.RUN_ROUNDS == "here" and "runserver" in sys.argv:
             preload()
 
 
@@ -31,4 +31,4 @@ def preload():
             logging.getLogger("arena").exception("preloading failed")
     # Side by side: Ollama loads the model while the voice and Whisper load here.
     threading.Thread(target=load, args=(live.load_model,), name="preload model", daemon=True).start()
-    threading.Thread(target=load, args=(lambda: live.kokoro(1.0), live.ear), name="preload voices", daemon=True).start()
+    threading.Thread(target=load, args=(lambda: live.synth(1.0), live.ear), name="preload voices", daemon=True).start()

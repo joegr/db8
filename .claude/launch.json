@@ -21,6 +21,37 @@
                       "/Users/jg/scratch/debate-harness/.venv/bin/python",
                       "/Users/jg/scratch/debate-harness/server/manage.py", "runserver", "127.0.0.1:8766", "--noreload"],
       "port": 8766
+    },
+    {
+      "name": "debate-workers-demo",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": ["HF_HUB_OFFLINE=1", "DEBATE_RUN_ROUNDS=workers", "DEBATE_DEMO=1", "DEBATE_PRELOAD=0", "DEBATE_MODEL=",
+                      "DEBATE_MAX_ROUNDS=1", "DEBATE_REDIS_URL=redis://127.0.0.1:6390/0", "DEBATE_REDIS_PREFIX=demo",
+                      "DEBATE_RUNS=/Users/jg/scratch/debate-harness/runs/demo-workers",
+                      "/Users/jg/scratch/debate-harness/.venv/bin/python", "-m", "uvicorn", "debate_site.asgi:application",
+                      "--app-dir", "/Users/jg/scratch/debate-harness/server", "--port", "8767", "--no-access-log"],
+      "port": 8767
+    },
+    {
+      "name": "debate-paid-demo",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": ["HF_HUB_OFFLINE=1", "DEBATE_DEMO=1", "DEBATE_TTS_PRICE=16", "DEBATE_AWAY_S=12", "DEBATE_PRELOAD=0", "DEBATE_ARENA_URL=/arena/",
+                      "DEBATE_REDIS_URL=redis://127.0.0.1:6390/0", "DEBATE_REDIS_PREFIX=paid",
+                      "DEBATE_RUNS=/Users/jg/scratch/debate-harness/runs/demo-paid",
+                      "/Users/jg/scratch/debate-harness/.venv/bin/python",
+                      "/Users/jg/scratch/debate-harness/server/manage.py", "runserver", "127.0.0.1:8769", "--noreload"],
+      "port": 8769
+    },
+    {
+      "name": "debate-accounts-demo",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": ["HF_HUB_OFFLINE=1", "DEBATE_DEMO=1", "DEBATE_PRELOAD=0", "DEBATE_MODEL=", "DEBATE_REDIS_URL=",
+                      "DEBATE_ACCOUNTS=1", "SECRET_KEY=demo-only-not-a-secret",
+                      "DATABASE_URL=sqlite:////Users/jg/scratch/debate-harness/runs/demo-accounts/db.sqlite3",
+                      "DEBATE_RUNS=/Users/jg/scratch/debate-harness/runs/demo-accounts",
+                      "/Users/jg/scratch/debate-harness/.venv/bin/python",
+                      "/Users/jg/scratch/debate-harness/server/manage.py", "runserver", "127.0.0.1:8768", "--noreload"],
+      "port": 8768
     }
   ]
 }

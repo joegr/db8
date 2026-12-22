@@ -14,7 +14,8 @@ export async function roundsPage(root) {
     const problem = h('p.error.small', { hidden: true })
     const turns = rounds.find((x) => x.id === r.id)?.turns || 0
     list.append(h('li', {}, h('a', { href: `#/debates/${r.id}` }, r.motion),
-      h('div.small.muted', {}, [ago(r.id), r.format.toUpperCase(), `PRO ${r.pro} v CON ${r.con}`, `${turns} turns`, 'cut off when the server stopped'].join(' · ')),
+      h('div.small.muted', {}, [ago(r.id), r.format.toUpperCase(), `PRO ${r.pro} v CON ${r.con}`, `${turns} turns`, r.paused ? 'paused' : 'cut off when the server stopped'].join(' · ')),
+      r.paused ? h('div.small.muted', {}, r.paused) : null,
       h('div.row', {}, resumeButton(r.id, () => { location.hash = `#/debates/${r.id}` }, (msg) => { problem.textContent = msg; problem.hidden = !msg })), problem))
   }
   for (const r of rounds) {

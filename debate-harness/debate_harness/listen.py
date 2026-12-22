@@ -68,32 +68,27 @@ def from_speech(text: str) -> str:
     return re.sub(r"\b([Cc]ard)s?\s+(?:number\s+)?#?(\d+)\b", r"\1 [#\2]", text)
 
 
-class Ear:
-    """Whisper, listening. hear() records one turn from the microphone; transcribe() reads one phrase."""
-
-    def __init__(self, hint: str = ""):
-        self.path = str(weights(WHISPER, ["config.json", "weights.safetensors"]))
-        self.hint = hint                                 # names and words the debate uses, to spell them right
-        import mlx_whisper
-        self.whisper = mlx_whisper
-        self.transcribe(np.zeros(RATE // 2, np.float32))   # load it now, not in the middle of someone's turn
+class PhraseEar:
+    """Listening a phrase at a time, whatever writes the words down: follow() cuts the speech at its pauses and has
+    transcribe() write each phrase while the next is said. Subclasses give transcribe(16 kHz float32 audio, what was
+    said before) -> text. `hint` is the debate's own words (the motion, card numbers), to spell them right."""
+    hint: str = ""
+    last_audio: np.ndarray = np.zeros(0, np.float32)
 
     def transcribe(self, audio: np.ndarray, before: str = "") -> str:
-        prompt = (self.hint + " " + before[-400:]).strip() or None
-        with MLX:
-            out = self.whisper.transcribe(audio, path_or_hf_repo=self.path, language="en", initial_prompt=prompt,
-                                          condition_on_previous_text=False, verbose=None)
-        return out["text"].strip()
+        raise NotImplementedError
 
     def follow(self, chunks: Iterable[np.ndarray], on_text: Callable[[str], None] = lambda s: None,
                stop: threading.Event | None = None) -> tuple[str, dict]:
         """Transcribe audio as it comes, phrase by phrase, in a second thread so listening never stops."""
         phrases, todo, said, heard = Phrases(), queue.Queue(), [], []
-        stats = {"audio_s": 0.0, "phrases": 0, "transcribe_s": 0.0, "loudest": 0.0}
+        stats = {"audio_s": 0.0, "phrases": 0, "transcribe_s": 0.0, "loudest": 0.0,
+                 "sent_s": 0}           # what a hosted ear charges for: each phrase, rounded up to a second
 
         def work():
             while (p := todo.get()) is not None:
                 t = time.time()
+                stats["sent_s"] += -(-len(p) // RATE)
                 text = self.transcribe(p, " ".join(said))
                 stats["transcribe_s"] += time.time() - t
                 if text:
@@ -122,6 +117,24 @@ class Ear:
         stats["silent"] = stats["loudest"] < 1e-4         # nothing at all came in: the microphone is off or not allowed
         stats = {k: round(v, 4 if k == "loudest" else 2) if isinstance(v, float) else v for k, v in stats.items()}
         return from_speech(" ".join(said)), stats
+
+
+class Ear(PhraseEar):
+    """Whisper, listening, on this computer. hear() records one turn from the microphone; transcribe() reads one phrase."""
+
+    def __init__(self, hint: str = ""):
+        self.path = str(weights(WHISPER, ["config.json", "weights.safetensors"]))
+        self.hint = hint                                 # names and words the debate uses, to spell them right
+        import mlx_whisper
+        self.whisper = mlx_whisper
+        self.transcribe(np.zeros(RATE // 2, np.float32))   # load it now, not in the middle of someone's turn
+
+    def transcribe(self, audio: np.ndarray, before: str = "") -> str:
+        prompt = (self.hint + " " + before[-400:]).strip() or None
+        with MLX:
+            out = self.whisper.transcribe(audio, path_or_hf_repo=self.path, language="en", initial_prompt=prompt,
+                                          condition_on_previous_text=False, verbose=None)
+        return out["text"].strip()
 
     def hear(self, seconds: float, on_text: Callable[[str], None] = lambda s: None) -> tuple[str, dict]:
         """One turn from the microphone, until Enter is pressed or time is up."""

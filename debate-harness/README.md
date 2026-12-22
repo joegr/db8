@@ -199,9 +199,88 @@ One round runs at a time, because the models and voices share the GPU. The model
 - The server answers only localhost (`ALLOWED_HOSTS`), and only to requests carrying its page's `X-Debate` header. Set `DEBATE_TOKEN` to require a bearer token instead.
 - A request can only choose `human` or the server's one model. Never another client, a command or a Python path: those are for the command line.
 
-**Settings** (environment): `DEBATE_MODEL` (`ollama:qwen3:8b`), `DEBATE_KEEP_ALIVE` (`30m`), `DEBATE_RUNS`, `DEBATE_CARDS` (one folder per card set), `DEBATE_WEB_ROOT`, `DEBATE_TOKEN`, `OLLAMA_URL`, `DEBATE_REDIS_URL` (`redis://127.0.0.1:6379/0`; empty to do without), `DEBATE_PRELOAD=0`, and `DEBATE_DEMO=1`. The demo setting adds canned models that stream instantly, for working on the page without a GPU.
+**Settings** (environment): `DEBATE_MODEL` (`ollama:qwen3:8b`), `DEBATE_KEEP_ALIVE` (`30m`), `DEBATE_RUNS`, `DEBATE_CARDS` (one folder per card set), `DEBATE_WEB_ROOT`, `DEBATE_ARENA_URL` (links the page to the arena, when that app is served beside this one), `DEBATE_TOKEN`, `OLLAMA_URL`, `DEBATE_REDIS_URL` (`redis://127.0.0.1:6379/0`; empty to do without), `DEBATE_PRELOAD=0`, and `DEBATE_DEMO=1`. The demo setting adds canned models that stream instantly, for working on the page without a GPU.
 
 **Tests:** `cd server && ../.venv/bin/python -m pytest -q tests`. Those for resuming start a Redis of their own, and one kills a server mid-speech; they're skipped if Redis isn't installed.
+
+## Running at scale
+
+The same server also runs as a public service: hundreds of rounds at once, any model provider, hosted voices, and accounts. Nothing in it is tied to one cloud. It needs Postgres, Redis (core commands only, not a cluster) and, with more than one machine, an S3-compatible bucket.
+
+```
+browser ──HTTPS──> web (uvicorn, stateless, any number)        Postgres: accounts, rounds, usage
+                     │ start, answer, mic, stop → Redis          Redis: the queue, leases, each round's log
+                     │ live feed ← each round's log in Redis      bucket: sentence audio, recordings
+                     ▼
+                   worker (any number, dozens of rounds each) ──> the model provider, the speech provider
+```
+
+**One image, three commands** (`Dockerfile`, `server/start.sh`):
+- `server/start.sh web`: the page and the API. Live feeds are async, so an open page costs no thread. Scale on open connections.
+- `server/start.sh worker`: takes rounds from the queue and runs each on its own thread, since they wait on hosted APIs, not this machine. Scale on the queue: `/healthz` reports how many rounds are `waiting` and `running`, and how many `workers` are up.
+- `server/start.sh setup`: once per release, before the rest. It makes the database tables, LangGraph's checkpoint tables, and the bucket when `DEBATE_S3_CREATE=1`.
+
+**On one computer**, with the demo models and voice (no keys needed):
+
+```bash
+docker compose up --build
+```
+
+Open <http://localhost:8000> and make an account. `docker compose up --scale worker=4` adds workers.
+
+**On Fly**, `fly.toml` is modelled on Scythe's: web and worker process groups, `/healthz` checks, and a release command for setup. Its comments list the `fly secrets` to set. Any platform that runs a container with environment variables works the same way.
+
+**What survives what**
+- **A worker dies.** Its leases lapse after `DEBATE_LEASE_S` (15 s), and other workers resume its rounds from their checkpoints. Finished turns stand; the turn under way starts again.
+- **A worker is stopped** (a deploy, SIGTERM). It hands its rounds back at once.
+- **A web server dies.** Pages reconnect to another and carry on from the last event they had.
+- **Too many rounds.** Past `DEBATE_MAX_ROUNDS`, rounds wait in line, and the page shows their place.
+
+**Accounts** (`DEBATE_ACCOUNTS=1`, modelled on Scythe's): an email and password give a bearer token. Each person sees only their own rounds. Emails are kept as a keyed digest plus an encrypted copy. `DEBATE_SIGNUP=invite` admits only people with a code from `python server/manage.py create_invite`. `python server/manage.py createsuperuser` makes a staff account, which can make invites, set someone's rounds a day, and close accounts.
+
+**Limits, per person:** `DEBATE_ROUNDS_PER_DAY` (20) and `DEBATE_LIVE_PER_PERSON` (1).
+
+**Limits, per round:**
+- model tokens, `DEBATE_TOKENS_PER_ROUND` (400,000); past it, the round ends;
+- characters spoken by the voice, `DEBATE_VOICE_CHARS_PER_ROUND` (60,000); past it, the round goes on in text;
+- minutes of a person's speech written down, `DEBATE_LISTEN_MINUTES_PER_ROUND` (40); past it, they type.
+
+**What a round costs, and what stops it.** The server keeps its own tally of every hosted call, judges included: the provider's token counts, or an estimate for a call cut short, times the list price. It reads no cloud bill and knows nothing of hosting costs, free tiers or discounts, so check it against your provider's usage page. `python server/manage.py debate_spend` prints a day's spending, or a round's by its id.
+- `DEBATE_USD_PER_ROUND` (1): past it, the round ends. `DEBATE_USD_PER_DAY_EACH` (5) and `DEBATE_USD_PER_DAY` (100, for everyone together): past either, rounds pause and none start until midnight UTC. `0` removes a limit.
+- **Nobody watching.** With no page open on it for `DEBATE_AWAY_S` (60), a round pauses; noticing that a page has gone can take another half minute. So does one whose person leaves their turn open for `DEBATE_TURN_MINUTES` (15). The page says why, and Resume goes on from there.
+- **One turn ahead.** Models write no more than one turn ahead of what is being heard (`DEBATE_PACE=0` lets them run on).
+- **Muted.** While no page plays sound, a voice that costs money keeps quiet. The recording lacks those parts and shows them as captions.
+- **One judge** unless you choose more: each one reads the whole round.
+- These apply to rounds that cost money or run on workers. A free round on your own computer runs as before.
+
+An entry in `DEBATE_MODELS` or `DEBATE_JUDGE_MODELS` can carry settings: `name=spec;in=0.75;cached=0.075;out=4.50;reasoning=off`, with prices in dollars per million tokens. A model whose price isn't known is counted at a high one, so a limit is never passed unseen.
+
+**Rate limits:** sign-in attempts are limited per address and per account, starting rounds per person, and the microphone has its own budget. Behind an edge that writes the caller's address (Fly: `DEBATE_CLIENT_IP_HEADER=Fly-Client-IP`), limits use that; otherwise they use the socket's peer, never a header a caller could write.
+
+**What leaves the server.** Before a round starts, the page lists them: the round's words go to the model providers in `DEBATE_MODELS`; a spoken turn goes to the speech-to-text service; the models' turns go to the text-to-speech service. Recordings stay in your bucket and are served only to their owner.
+
+**Postgres connections.** Each process holds at most `DEBATE_DB_POOL` (8) for Django. A worker also holds up to `DEBATE_PG_POOL` (8) for checkpoints. Keep (web servers + workers) × 16 under the database's limit, or put a pooler such as PgBouncer in front.
+
+**Settings for scale**, on top of those under [Debating live in the browser](#debating-live-in-the-browser):
+- `DEBATE_RUN_ROUNDS=workers`
+- `DATABASE_URL`, `DEBATE_CHECKPOINTS=postgres`
+- `DEBATE_REDIS_URL`, `DEBATE_REDIS_PREFIX`
+- `DEBATE_S3_BUCKET`, `DEBATE_S3_ENDPOINT`, `DEBATE_S3_REGION`, and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+- `DEBATE_MODELS`, `DEBATE_JUDGE_MODELS`, `DEBATE_MAX_TOKENS`, and each provider's own key variable
+- `DEBATE_TTS` / `DEBATE_STT` (`google` or `demo`), and `GOOGLE_APPLICATION_CREDENTIALS` (or `GOOGLE_APPLICATION_CREDENTIALS_JSON` in the container)
+- `DEBATE_MAX_ROUNDS`, `DEBATE_WORKER_ROUNDS`, `DEBATE_LEASE_S`
+- `DEBATE_ACCOUNTS`, `DEBATE_SIGNUP`, `DEBATE_TOKEN_DAYS`, `DEBATE_FIELD_KEY`, `SECRET_KEY`, `ALLOWED_HOSTS`, `DEBATE_CLIENT_IP_HEADER`
+- the limits above, `DEBATE_TTS_PRICE` and `DEBATE_STT_PRICE` (known for Google's), `DEBATE_DB_POOL`, `DEBATE_PG_POOL`, `DEBATE_REDIS_TIMEOUT` (10 s)
+
+`server/debate_site/settings.py` describes each one. Secrets come only from the environment.
+
+**Load test.** `scripts/load_test.py` starts its own Redis, Postgres and MinIO, two web servers and four workers, exactly as the image runs them. It starts 300 rounds from 10 accounts and follows every live feed. Along the way it SIGKILLs a worker, SIGKILLs a web server, and SIGTERMs another worker. Then it checks that every round finished exactly once, every page got every event once and in order, and every round was saved with its recording.
+
+```bash
+.venv/bin/python scripts/load_test.py
+```
+
+It prints how long rounds waited for a worker, how late events reached pages, and each process's memory and CPU. `--rounds`, `--workers`, `--webs` and `--no-kill` change the run.
 
 ## Speed
 

@@ -45,6 +45,7 @@ def speakable(text: str) -> str:
 
 class Kokoro:
     """Text to audio with Kokoro-82M on MLX."""
+    lock = MLX                  # whoever calls it holds this: one MLX model on the GPU at a time
 
     def __init__(self, voices: dict[str, str] | None = None, speed: float = 1.0):
         self.voices = {**VOICES, **(voices or {})}

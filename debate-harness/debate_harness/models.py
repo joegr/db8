@@ -12,6 +12,7 @@ import importlib, os, re, shlex, subprocess, sys
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 from langchain_core.runnables import Runnable, RunnableLambda
+from .meter import status_of
 
 TIMEOUT = 600               # seconds for one answer
 OLLAMA_CONTEXT = 16384      # Ollama quietly drops the start of longer prompts; a Public Forum round is ~8k tokens
@@ -98,7 +99,7 @@ def label(model: Any) -> str:
 
 def transient(e: Exception) -> bool:
     """Worth retrying: an empty answer, a dropped connection, a timeout, a busy or failing server."""
-    status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+    status = status_of(e)
     return (isinstance(e, (NoAnswer, ConnectionError, TimeoutError)) or status in (408, 409, 429)
             or (isinstance(status, int) and status >= 500) or any(w in type(e).__name__ for w in ("Connection", "Timeout")))
 

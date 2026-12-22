@@ -1,0 +1,67 @@
+# The debate server on Fly, modelled on Scythe's (scythe-server/backend/fly.toml): one image, two process groups.
+#   web      the page and the API (uvicorn); Fly sends it HTTPS and the live feeds, and suspends it when idle
+#   worker   runs the rounds; it has no port, so Fly never stops it for being idle. Scale on queue depth:
+#            /healthz says how many rounds are waiting; fly scale count worker=N
+# The services it needs, each from any provider (README: Running at scale): Postgres (DATABASE_URL), Redis
+# (DEBATE_REDIS_URL; core commands only, so Upstash or any managed Redis or Valkey works), and an S3-compatible
+# bucket (DEBATE_S3_BUCKET, DEBATE_S3_ENDPOINT; Tigris on Fly). Secrets go in fly secrets, never here:
+# Deploy from the repository's root (the image needs bloom-debater's scythe.py too):
+#   fly launch --no-deploy --copy-config --name <your-app> --config debate-harness/fly.toml
+#   fly secrets set SECRET_KEY=... DATABASE_URL=... DEBATE_REDIS_URL=... AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+#   fly secrets set OPENAI_API_KEY=... GOOGLE_APPLICATION_CREDENTIALS_JSON=...   (whichever DEBATE_MODELS needs)
+#   fly deploy . --config debate-harness/fly.toml --dockerfile debate-harness/Dockerfile
+#   fly ssh console -C "python server/manage.py create_invite"     (with DEBATE_SIGNUP=invite)
+app = "db8-debate"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 30                           # a worker hands its rounds back at once; uvicorn ends its feeds
+
+[build]
+
+[deploy]
+  release_command = "server/start.sh setup"   # tables, once per release, before any machine runs the new image
+
+[processes]
+  web = "server/start.sh web"
+  worker = "server/start.sh worker"
+
+[env]
+  ALLOWED_HOSTS = "db8-debate.fly.dev"
+  DEBATE_CLIENT_IP_HEADER = "Fly-Client-IP"
+  DEBATE_ACCOUNTS = "1"
+  DEBATE_SIGNUP = "invite"
+  DEBATE_CHECKPOINTS = "postgres"
+  DEBATE_S3_CREATE = "0"
+  DEBATE_TTS = "google"
+  DEBATE_STT = "google"
+  DEBATE_MAX_ROUNDS = "200"
+  DEBATE_WORKER_ROUNDS = "25"
+
+[http_service]
+  processes = ["web"]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 1
+  [http_service.concurrency]
+    type = "connections"                    # each open live feed is one; they cost no thread (async)
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "15s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  processes = ["web"]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[[vm]]
+  processes = ["worker"]
+  size = "shared-cpu-2x"
+  memory = "1gb"

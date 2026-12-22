@@ -17,6 +17,9 @@ export class Player {
     this.muted = (() => { try { return localStorage.getItem(MUTED_KEY) === '1' } catch { return false } })()
   }
 
+  /** Whether what is added now would be heard. */
+  get audible() { return this.unlocked && !this.muted }
+
   get unlocked() { return !!this.ctx && this.ctx.state === 'running' }
 
   async unlock() {

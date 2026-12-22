@@ -1,0 +1,12 @@
+# The build context is the repository's root (the debate harness quotes cards with bloom-debater's scythe.py), so
+# only what the image needs goes in: everything else, bloom-debater's models and data above all, stays out.
+*
+!debate-harness/requirements-server.txt
+!debate-harness/debate_harness
+!debate-harness/server
+!debate-harness/web
+!debate-harness/cards
+!bloom-debater/debater/scythe.py
+**/__pycache__
+**/.pytest_cache
+**/*.sqlite3

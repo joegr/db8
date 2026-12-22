@@ -16,6 +16,13 @@ import { footer, renderText } from '../components/turn.js'
 
 const AUTO_SEND = 'debate.autosend'
 const CUT_OFF = 'The server stopped in the middle of this round. The finished turns are kept; the turn under way starts again.'
+const PAGE = (() => {                   // this tab's name, kept through a reload, so the server knows which page is muted
+  const fresh = Math.random().toString(36).slice(2, 12)
+  try {
+    if (!sessionStorage.getItem('debate.page')) sessionStorage.setItem('debate.page', fresh)
+    return sessionStorage.getItem('debate.page')
+  } catch { return fresh }
+})()
 const authed = (url) => fetch(url, { headers: headers() })
 
 export async function roundPage(root, id, signal) {
@@ -106,7 +113,7 @@ export async function roundPage(root, id, signal) {
     for (const e of shown) (e.kind === 'note' ? note(e) : settle(e))
     if (data.unfinished) {
       drawHead([resumeButton(id, () => roundPage(root, id, signal), (msg) => { status.textContent = msg || 'Resuming…' })])
-      status.textContent = CUT_OFF
+      status.textContent = data.paused || CUT_OFF
       return
     }
     await finish(data)
@@ -115,11 +122,26 @@ export async function roundPage(root, id, signal) {
 
   // ------------------------------------------------------------------ a live round
   const stopBtn = h('button.link', { onclick: async () => { stopBtn.disabled = true; await api('POST', `/debates/${id}/stop`).catch(() => {}) } }, 'Stop the round')
-  const muteBtn = h('button.link', { onclick: () => { player.setMuted(!player.muted); muteBtn.textContent = player.muted ? 'Unmute' : 'Mute' } },
+  const muteBtn = h('button.link', { onclick: () => { player.setMuted(!player.muted); tellSound(); muteBtn.textContent = player.muted ? 'Unmute' : 'Mute' } },
     player.muted ? 'Unmute' : 'Mute')
-  const listenBtn = h('button.action', { hidden: true, onclick: async () => { await player.unlock(); listenBtn.hidden = true } }, 'Listen')
+  const listenBtn = h('button.action', { hidden: true, onclick: async () => { await player.unlock(); listenBtn.hidden = true; tellSound(); catchUp() } }, 'Listen')
   drawHead([listenBtn, muteBtn, stopBtn])
   const joined = Date.now() / 1000
+  // The latest turn's sentences, voiced before this page was allowed to play sound: Listen plays that turn from its
+  // first sentence, even if the page was opened halfway through it. Once it has been answered, it's past.
+  let missed = []
+  const catchUp = () => {
+    for (const e of missed) { toHear.add(e.n); player.add(e, authed) }
+    missed = []
+  }
+  let told = null
+  /** Tell the server whether this page plays sound: a voice that is paid for keeps quiet while no page does. */
+  const tellSound = (again = false) => {
+    const on = player.audible
+    if (!speaks || (on === told && !again)) return
+    told = on
+    api('POST', `/debates/${id}/sound`, { page: PAGE, on }).catch(() => { told = null })
+  }
   let speaks = false
   const toHear = new Set()              // sentences written that should be heard before a person speaks
   const heardAll = () => new Promise((resolve) => {
@@ -146,8 +168,24 @@ export async function roundPage(root, id, signal) {
   let cardsNow = 0
   signal.addEventListener('abort', () => prepared())
 
+  // The server hears at once when a turn begins to be heard (the next may then be written), and of the sentences
+  // after it all together, with how long ago each began.
+  const begun = []
+  let turnHeard = null
+  let tellTimer = null
+  const tellPlayed = () => {
+    clearTimeout(tellTimer)
+    if (!begun.length) return
+    const ago = (x) => [x.n, Math.min(600, (Date.now() - x.t) / 1000)]
+    const rest = begun.splice(0, begun.length).map(ago)
+    const [n, since] = rest.pop()
+    api('POST', `/debates/${id}/played`, { n, ago: since, before: rest }).catch(() => {})
+  }
   player.onstart = (item) => {
-    api('POST', `/debates/${id}/played`, { n: item.n }).catch(() => {})
+    begun.push({ n: item.n, t: Date.now() })
+    clearTimeout(tellTimer)
+    if (item.id !== turnHeard && !String(item.id).startsWith('announce ')) { turnHeard = item.id; tellPlayed() }
+    else tellTimer = setTimeout(tellPlayed, begun.length > 100 ? 0 : 15_000)
     root.querySelectorAll('.speaking').forEach((x) => x.classList.remove('speaking'))
     root.querySelectorAll(`[data-n="${item.n}"]`).forEach((x) => x.classList.add('speaking'))
   }
@@ -155,7 +193,7 @@ export async function roundPage(root, id, signal) {
     toHear.delete(item.n)
     root.querySelectorAll(`[data-n="${item.n}"]`).forEach((x) => x.classList.remove('speaking'))
   }
-  signal.addEventListener('abort', () => { player.onstart = player.onend = null; player.reset() })
+  signal.addEventListener('abort', () => { clearTimeout(tellTimer); player.onstart = player.onend = null; player.reset() })
 
   const handle = (e) => {
     switch (e.event) {
@@ -166,6 +204,7 @@ export async function roundPage(root, id, signal) {
         if (e.per_turn) { cards.note = `Each turn gets the ${e.per_turn} of ${e.pool} cards that best fit it; they appear here as it starts.`; cards.draw() }
         listenBtn.hidden = !speaks || player.unlocked
         drawHead([listenBtn, muteBtn, stopBtn])
+        tellSound()
         break
       case 'resumed': {                 // the finished turns stand; whatever else was under way starts again
         prepared()
@@ -182,8 +221,22 @@ export async function roundPage(root, id, signal) {
         drawHead([listenBtn, muteBtn, stopBtn])
         for (const x of e.items.filter((i) => i.segment !== undefined).sort((a, b) => a.segment - b.segment)) (x.kind === 'note' ? note(x) : settle(x))
         for (const b of e.items.filter((i) => i.judge)) ballot(b)
+        tellSound(true)                 // the server that goes on with it doesn't know
         break
       }
+      case 'paused':                    // nobody was here, a turn was left open, or a day's money is spent: it can go on later
+        prepared()
+        if (turnUi) draft = { seat: waitingFor?.seat, text: turnUi.text() }
+        closeTurn()
+        status.textContent = e.why
+        break
+      case 'silent':                    // muted before it was voiced: nobody waits to hear it
+        toHear.delete(e.n)
+        break
+      case 'queued':                    // every seat on the server is taken: it starts when one frees up
+        status.textContent = e.position > 1 ? `Waiting for a free seat: ${e.position - 1} ${e.position === 2 ? 'round is' : 'rounds are'} ahead of this one…`
+          : 'Waiting for a free seat: this round is next…'
+        break
       case 'status':
         if (/preparing/.test(e.text) && preparing) break        // the counting status says it better
         prepared()
@@ -222,7 +275,10 @@ export async function roundPage(root, id, signal) {
         break
       case 'audio':
         if (player.unlocked && e.at >= joined - 3) player.add(e, authed)     // live sound only: not a replay of the past
-        else toHear.delete(e.n)
+        else {
+          toHear.delete(e.n)
+          if (!player.unlocked) missed = [...missed.filter((x) => x.id === e.id), e]
+        }
         break
       case 'item':
         if (e.kind === 'note') note(e.item)
@@ -240,9 +296,11 @@ export async function roundPage(root, id, signal) {
         turnUi?.transcribed(e.text, e.stats)
         break
       case 'answered':
+        missed = []
         if (waitingFor?.seat === e.seat) closeTurn()
         break
       case 'result':
+        missed = []
         prepared()
         closeTurn()
         stopBtn.hidden = true
@@ -365,16 +423,15 @@ export async function roundPage(root, id, signal) {
   // If the server stops, this page waits for it; once it's back, the round goes on here from the last event seen.
   let next = 0
   const onLost = () => { prepared(); status.textContent = 'The server isn’t answering. Trying again…' }
-  while (await follow(id, (e) => { next = e.seq + 1; handle(e) }, { after: next, signal, onLost }) === 'gone') {
+  while (['gone', 'paused'].includes(await follow(id, (e) => { if (e.seq >= 0) next = e.seq + 1; handle(e) }, { after: next, signal, onLost }))) {
     prepared()
     const now = await api('GET', `/debates/${id}`).catch(() => null)
     if (signal.aborted) return
     if (now?.live) continue
     if (!now?.unfinished) { status.textContent = 'This round is no longer running on the server. Reload to read it.'; return }
-    status.textContent = CUT_OFF
     await new Promise((resolve) => {
       drawHead([resumeButton(id, resolve, (msg) => { status.textContent = msg || 'Resuming…' })])
-      status.textContent = CUT_OFF
+      status.textContent = now.paused || CUT_OFF
     })
     drawHead([listenBtn, muteBtn, stopBtn])
   }

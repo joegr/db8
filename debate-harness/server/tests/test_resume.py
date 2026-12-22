@@ -14,58 +14,40 @@ from pathlib import Path
 import pytest
 from django.test import override_settings
 
+from .services import free_port, postgres_server, redis_server, wait_for
+
 from arena import live, memory
 
 from .test_api import body, server, until  # noqa: F401  (server is a fixture)
 
 SERVER = Path(__file__).resolve().parents[1]
-MODULES = Path("/opt/homebrew/opt/redis/lib/redis/modules")
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def wait_for(check, timeout=20, what="it"):
-    end = time.time() + timeout
-    while time.time() < end:
-        if (got := check()):
-            return got
-        time.sleep(0.05)
-    raise AssertionError(f"{what} didn't happen in {timeout} s")
 
 
 @pytest.fixture(scope="module")
 def redis_url(tmp_path_factory):
-    redis = pytest.importorskip("redis")
-    if not shutil.which("redis-server"):
-        pytest.skip("redis-server isn't installed")
-    port = free_port()
-    modules = [x for m in sorted(MODULES.glob("*.so")) for x in ("--loadmodule", str(m))]
-    p = subprocess.Popen(["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--save", "", "--dir", str(tmp_path_factory.mktemp("redis")), *modules],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    def up():
-        try:
-            return redis.Redis(port=port).ping()
-        except redis.ConnectionError:
-            return False
-    try:
-        wait_for(up, what="Redis starting")
-        if not {b"search", b"ReJSON"} <= {m[b"name"] for m in redis.Redis(port=port).module_list()}:
-            pytest.skip("this Redis has no search and JSON modules")
-        yield f"redis://127.0.0.1:{port}/0"
-    finally:
-        p.terminate()
-        p.wait()
+    yield from redis_server(tmp_path_factory.mktemp("redis"))
 
 
-@pytest.fixture
-def kept(server, redis_url, monkeypatch):  # noqa: F811
-    with override_settings(REDIS_URL=redis_url):
-        yield server
+@pytest.fixture(scope="module")
+def plain_redis_url(tmp_path_factory):
+    yield from redis_server(tmp_path_factory.mktemp("plain-redis"), modules=False)
+
+
+@pytest.fixture(scope="module")
+def pg_url(tmp_path_factory):
+    yield from postgres_server(tmp_path_factory.mktemp("pg"))
+
+
+@pytest.fixture(params=["redis", "postgres"])
+def kept(request, server):  # noqa: F811
+    """Checkpoints in Redis 8 (search and JSON), or in Postgres with a plain Redis for the rest, as most clouds offer."""
+    if request.param == "redis":
+        with override_settings(REDIS_URL=request.getfixturevalue("redis_url"), CHECKPOINTS="redis"):
+            yield server
+    else:
+        with override_settings(REDIS_URL=request.getfixturevalue("plain_redis_url"), CHECKPOINTS="postgres",
+                               DATABASE_URL=request.getfixturevalue("pg_url")):
+            yield server
 
 
 def post(client, path, data=None):
@@ -115,7 +97,10 @@ def test_a_persons_turn_opens_again_and_the_recording_is_whole(kept):
     assert sum("card 12 warns of Soot" in x for x in lines) == 2                  # each of PRO's speeches once
     assert lines.index("First answer.") < lines.index("Second answer.") and sum(x.startswith("PRO 1, ") for x in lines) == 2
     wait_for(lambda: not live.unfinished(), what="Redis being cleared")
-    wait_for(lambda: not redis.Redis.from_url(memory.settings.REDIS_URL).dbsize(), what="every key going")
+    client = redis.Redis.from_url(memory.settings.REDIS_URL)
+    left = lambda: [k for k in client.scan_iter("*") if f"{id}:" in k.decode() or k.decode().endswith(id)]     # noqa: E731
+    wait_for(lambda: [k.decode().rsplit(":", 1)[1] for k in left()] == ["events"], what="every key but the log going")
+    assert 0 < client.ttl(left()[0]) <= memory.ENDED                              # the log, for pages reading to the end
 
 
 def test_everything_kept_expires(kept):
@@ -124,7 +109,7 @@ def test_everything_kept_expires(kept):
     until(live.get(id), "your_turn")
     client = redis.Redis.from_url(memory.settings.REDIS_URL)
     keys = [k for k in client.scan_iter("*") if not k.endswith(b":open")]
-    assert len(keys) >= 6 and all(0 < client.ttl(k) <= memory.KEEP for k in keys), [(k, client.ttl(k)) for k in keys]
+    assert len(keys) >= 5 and all(0 < client.ttl(k) <= memory.KEEP for k in keys), [(k, client.ttl(k)) for k in keys]
 
 
 def test_without_redis_rounds_go_on(server):  # noqa: F811

@@ -25,7 +25,8 @@ def pages():
 
 def paragraphs(text: str):
     section = None
-    for block in re.split(r"\n\s*\n|\n(?==)", text):
+    text = re.sub(r"(?m)^(=+[^=\n].*?=+)[ \t]*$", r"\n\n\1\n\n", text)      # a heading stands alone, whatever follows it
+    for block in re.split(r"\n\s*\n", text):
         block = block.strip()
         head = re.fullmatch(r"=+\s*(.*?)\s*=+", block)
         if head:

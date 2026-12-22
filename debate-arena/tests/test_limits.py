@@ -451,6 +451,19 @@ def test_nobody_can_take_a_matchs_id(app):
     assert [who[final[s]].get(f"/api/debates/{rules.match_debate(t, final['id'])}")["stage"] for s in ("a", "b")] == ["round"] * 2
 
 
+def test_a_matchs_id_is_kept_from_the_moment_its_tournament_is_made(app):
+    org, eve = Person(app, "org"), Person(app, "eve")
+    t = secrets.token_hex(16)
+    cup = {"name": "Open", "topic": TOPIC, "motion": MOTION, "format": "quick", "size": 4, "judge": "organizer"}
+    assert org.send(t, 0, ZERO, "create", cup).status_code == 200
+    code = org.get(f"/api/tournaments/{t}")["codes"]["entrant"]
+    known = eve.http.post("/api/invitations", json={"text": code}).json()["log"]            # the code gives the tournament's id
+    debate = {"topic": TOPIC, "motion": MOTION, "format": "quick", "players": {"pro": "eve", "con": "open"}, "judge": JUDGE, "tournament": None}
+    for body in (debate, cup):                      # nobody has entered yet, and there is no bracket
+        r = eve.send(rules.match_debate(known, "r2-m1"), 0, ZERO, "create", body)
+        assert r.status_code == 409 and "kept for a tournament" in r.json()["detail"]
+
+
 def test_a_match_has_only_so_many_rematches(app, monkeypatch):
     org, who, t, v = bracket(app, 2)
     m, store = v["rounds"][0]["matches"][0], app.state.store

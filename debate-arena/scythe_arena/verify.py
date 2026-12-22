@@ -44,9 +44,9 @@ def check_chain(blocks: list[dict], authority: str) -> dict:
     return {"witnesses": len({w for _, w in witnesses}), "witnessed": max((h for h, _ in witnesses), default=None), "blocks": len(blocks), "head": prev, "results": [t for b in blocks for t in b["txs"] if t["type"] == "result"]}
 
 
-def check_events(r: dict) -> list[str]:
+def check_events(r: dict, confirms: dict | None = None) -> list[str]:
     """Every event is signed, follows the one before it, and is on the chain; whoever signed had that key from when they
-    joined. Returns what the record doesn't show."""
+    joined, and so had anyone in `confirms`, even if they signed no event. Returns what the record doesn't show."""
     events, authority = r["events"], r["authority"]
     wrong = rules.chain_errors(r["log"], events, authority)
     rules.need(not wrong, wrong or "")
@@ -66,6 +66,8 @@ def check_events(r: dict) -> list[str]:
             rules.need(s["height"] < own and blocks.get(s["height"], s["hash"]) == s["hash"], f"{by} saw another block {s['height']}. The chain was rewritten")
         else:
             notes.add("unseen")
+    for by, c in (confirms or {}).items():
+        met.setdefault(by, (c["key"], r["proofs"][0]["header"]["height"]))         # they were seated when it began
     for by, (key, first) in met.items():
         if p := r.get("people", {}).get(by):
             check_proof(p["proof"], digest("account", {"handle": by, "key": key, "salt": p["salt"]}), authority, f"{by}'s key", "account")
@@ -90,7 +92,8 @@ def check_proof(p: dict, event: str, authority: str, what: str, kind: str = "com
 
 def check_record(r: dict) -> dict:
     """A debate's record. Its `stage` is `complete` only if the record includes how it ended."""
-    notes = check_events(r)
+    confirms = r.get("confirms", {})
+    notes = check_events(r, confirms)
     st = rules.debate(r["events"])
     rules.need(st["stage"] != "invalid", st["error"] or "")
     cards = {c["id"]: c for c in r["cards"]}
@@ -103,7 +106,9 @@ def check_record(r: dict) -> dict:
         notes.append("norun")
     got = rules.ending({**st, "head": rules.event_digest(r["events"][-1])})
     keys = {e["core"]["by"]: e["key"] for e in r["events"]}
-    return {**st, "notes": sorted(notes), "ended": bool(got), "confirmed": check_confirms(r, r["log"], got, r.get("confirms", {}), keys) if got else []}
+    # A confirmation counts only if something shows whose key it is: an event they signed, or their sealed sign-up.
+    confirmed = [who for who in (check_confirms(r, r["log"], got, confirms, keys) if got else []) if who in keys or who in r.get("people", {})]
+    return {**st, "notes": sorted(notes), "ended": bool(got), "confirmed": confirmed}
 
 
 def check_tournament(r: dict) -> dict:

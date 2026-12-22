@@ -73,7 +73,8 @@ async function sealedIn(p, event, authority, what, type = 'commit') {
 }
 
 // Every event is signed, follows the one before it, and is on the chain. Gives each author's key and the last event's digest.
-async function checkEvents(r) {
+// So had anyone in `confirms`, even if they signed no event.
+async function checkEvents(r, confirms = {}) {
   const keys = {}, met = {}, notes = new Set(), sealed = {};
   let prev = ZERO, height = -1;
   for (const [n, e] of r.events.entries()) {
@@ -92,10 +93,12 @@ async function checkEvents(r) {
     if (c.seen) need(c.seen.height < height && (sealed[c.seen.height] ?? c.seen.hash) === c.seen.hash, `${c.by} saw another block ${c.seen.height}. The chain was rewritten.`);
     else notes.add('unseen');
   }
+  const theirs = { ...Object.fromEntries(Object.entries(confirms).map(([by, c]) => [by, c.key])), ...keys };
+  for (const by of Object.keys(confirms)) met[by] ??= r.proofs[0].header.height;         // they were seated when it began
   for (const [by, first] of Object.entries(met)) {
     const p = r.people?.[by];
     if (!p) { notes.add(`unsealed:${by}`); continue; }
-    await checkAccount(by, keys[by], p, r.authority);
+    await checkAccount(by, theirs[by], p, r.authority);
     need(p.proof.header.height < first, `${by} signed before they had joined.`);
   }
   return { keys, head: prev, notes: [...notes] };
@@ -206,7 +209,7 @@ async function replay(events) {
 
 export async function checkRecord(r) {
   need(r.format === 'scythe-arena-record/1' && r.events?.length && r.events.length === r.proofs?.length, 'That isn’t a debate record.');
-  const { keys, head, notes } = await checkEvents(r), got = await replay(r.events);
+  const { keys, head, notes } = await checkEvents(r, r.confirms), got = await replay(r.events);
   const cards = {}, start = r.events[0].core.body;
   for (const c of r.cards) {
     need(await digest('card', Object.fromEntries(CARD.map((k) => [k, c[k]]))) === c.digest, `Card ${c.id} was altered.`);
@@ -218,7 +221,8 @@ export async function checkRecord(r) {
     need(wordCount(t.body.segments) <= most, `Speech ${t.body.slot + 1} is over ${most} words.`);
   }
   if (got.ballot && isComputer(got.judge) && !got.ballot.body.run) notes.push('norun');
-  const confirmed = got.decided ? await checkConfirms(r.authority, r.log, { players: got.players, ended: head, winner: got.winner ? got.players[got.winner] : null }, r.confirms ?? {}, keys) : [];
+  // A confirmation counts only if something shows whose key it is: an event they signed, or their sealed sign-up.
+  const confirmed = (got.decided ? await checkConfirms(r.authority, r.log, { players: got.players, ended: head, winner: got.winner ? got.players[got.winner] : null }, r.confirms ?? {}, keys) : []).filter((who) => keys[who] || r.people?.[who]);
   const seen = Object.fromEntries(r.events.filter((e) => e.core.seen).map((e) => [e.core.by, e.core.seen]));
   return { ...got, motion: start.motion, topic: start.topic, format: start.format, asked: start.judge, tournament: start.tournament, keys, cards, head, seen, confirmed, confirmKeys: Object.fromEntries(Object.entries(r.confirms ?? {}).map(([k, c]) => [k, c.key])), notes: notes.sort(), authority: r.authority };
 }

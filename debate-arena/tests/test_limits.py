@@ -168,6 +168,37 @@ def test_a_faked_result_contradicts_what_the_debaters_signed(app, monkeypatch):
     assert said["hidden"]["ok"] and "no debater has confirmed it" in said["hidden"]["offline"]
 
 
+def test_a_confirmation_from_someone_who_signed_nothing_needs_their_sealed_key(app):
+    org, who, t, v = bracket(app, 2)
+    m = v["rounds"][0]["matches"][0]
+    d, store = rules.match_debate(t, m["id"]), app.state.store
+    who[m["a"]].get(f"/api/debates/{d}")
+    out_of_time(app)
+    run(app)                                        # the other one never came
+    assert confirm(who[m["b"]], d).status_code == 200
+    real, whole = store.record(d), store.bracket(t)
+    assert not {e["core"]["by"] for e in real["events"]} & set(who)
+
+    def record(key=None, people=None):
+        r = copy.deepcopy(real)
+        if key:
+            end = {"arena": r["authority"], "debate": d, "ended": rules.event_digest(r["events"][-1]), "winner": m["a"]}
+            r["confirms"] = {m["b"]: {"key": public_of(key), "sig": sign(key, "confirm", end)}}
+        return r if people is None else {**r, "people": people}
+    evil = Ed25519PrivateKey.generate()
+    account = {"handle": m["b"], "key": public_of(evil), "salt": "x"}
+    tx = {"type": "account", "digest": digest("account", account)}
+    with store.write():                             # the arena seals the made-up key too, but only now
+        late = {m["b"]: {"salt": "x", "proof": store._proof(store._append([tx]), tx["digest"], "account")}}
+    said = both(real={"record": real, "tournament": whole}, made_up={"record": record(evil)}, late={"record": record(evil, late)},
+                bare={"record": record(evil, {})}, beside={"record": record(evil, {}), "tournament": whole})
+    assert said["real"]["agrees"] and said["real"]["record"] == {"notes": [], "confirmed": [m["b"]]}
+    refused(said, "made_up", "key isn’t on the chain", "key isn't on the chain")
+    refused(said, "late", "before they had joined", "before they had joined")
+    assert said["bare"]["record"] == {"notes": [f"unsealed:{m['b']}"], "confirmed": []} and "no debater has confirmed it" in said["bare"]["offline"]
+    refused(said, "beside", "another key", "another key")
+
+
 # ------------------------------------------------------------------ the computer judge
 
 

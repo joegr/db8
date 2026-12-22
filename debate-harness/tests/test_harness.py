@@ -568,3 +568,157 @@ def test_a_round_resumes_from_its_checkpoint():
     assert [k for k, _ in done] == ["start", "result"] and len(done[-1][1]["transcript"]) == 4 and len(asked) == 2
     with pytest.raises(ValueError):
         list(again.stream(None, {"configurable": {"thread_id": "never"}}))
+
+
+# ---------------------------------------------------------------- Google speech, against recorded answers
+
+def _wav(audio: np.ndarray, rate: int) -> bytes:
+    import io as _io, wave as _wave
+    b = _io.BytesIO()
+    with _wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes((audio * 32767).astype("<i2").tobytes())
+    return b.getvalue()
+
+
+def test_google_voice_speaks_each_seat_in_its_own_voice(monkeypatch):
+    from debate_harness import speech, speech_google
+    sent = []
+
+    class TTS:
+        def synthesize_speech(self, input, voice, audio_config):
+            sent.append((input.text, voice.name, voice.language_code, audio_config.sample_rate_hertz, audio_config.speaking_rate))
+            return type("R", (), {"audio_content": _wav(np.full(2400, 0.25, np.float32), 24000)})()
+    monkeypatch.setitem(speech_google._clients, "tts", TTS())
+    monkeypatch.setenv("DEBATE_GOOGLE_VOICES", '{"CON 1": "en-AU-Neural2-B"}')
+    v = speech.synth("google", speed=1.3)
+    out = list(v("Card 941 says so.", "CON 1"))
+    assert sent == [("Card 941 says so.", "en-AU-Neural2-B", "en-AU", 24000, 1.3)]
+    assert len(out) == 1 and out[0].dtype == np.float32 and abs(out[0].mean() - 0.25) < 1e-3
+    list(v("Moderator here.", "nobody"))
+    assert sent[-1][1] == speech_google.VOICES[""]
+    long = "A sentence of some length goes here. " * 400                 # a long typed turn: split between sentences
+    parts = speech_google.pieces(long)
+    assert len(parts) > 1 and all(len(p.encode()) <= speech_google.MOST for p in parts) and " ".join(parts) == long.strip()
+    assert all(len(p.encode()) <= 100 for p in speech_google.pieces("x" * 350, most=100))
+    with pytest.raises(ValueError):
+        speech_google.samples(_wav(np.zeros(10, np.float32), 16000))     # never mistake the rate
+
+
+def test_google_ear_writes_phrases_with_the_debates_words(monkeypatch):
+    from debate_harness import speech, speech_google
+    asked = []
+
+    class STT:
+        def recognize(self, config, audio):
+            asked.append((config.sample_rate_hertz, config.language_code, list(config.speech_contexts[0].phrases), len(audio.content)))
+            alt = type("A", (), {"transcript": f" card 941 says quote electronic police state end quote "})()
+            return type("R", (), {"results": [type("X", (), {"alternatives": [alt]})()]})()
+    monkeypatch.setitem(speech_google._clients, "stt", STT())
+    ear = speech.ear("google", hint="Ban surveillance. card #941, card #193")
+    speechy = np.concatenate([np.zeros(8000), 0.3 * np.sin(np.arange(16000) / 5), np.zeros(16000)]).astype(np.float32)
+    text, stats = ear.follow([speechy[i:i + 4000] for i in range(0, len(speechy), 4000)])
+    assert text == "card [#941] says “electronic police state”" and stats["phrases"] == 1
+    assert asked and asked[0][:3] == (16000, "en-US", ["Ban surveillance", "card #941", "card #193"]) and asked[0][3] % 2 == 0
+    assert len(ear.last_audio) == len(speechy)
+    with pytest.raises(ValueError):
+        speech.synth("elsewhere")
+
+
+def test_the_demo_voice_and_ear_need_nothing_installed_or_sent():
+    import numpy as np
+
+    from debate_harness import speech
+    voice = speech.synth("demo", speed=2.0)
+    audio = np.concatenate(list(voice("Four words of speech.", "pro 1")))
+    assert audio.dtype == np.float32 and len(audio) == int(4 * 24000 * 0.2 / 2.0) and np.abs(audio).max() < 0.05
+    heard = []
+    ear = speech.ear("demo", hint="surveillance")
+    text, stats = ear.follow(iter([np.zeros(4000, np.float32)] * 4), heard.append)
+    assert text == heard[0] == speech.DemoEar.SAID and stats["audio_s"] == 1.0 and len(ear.last_audio) == 16000
+    with pytest.raises(ValueError):
+        speech.synth("nobody")
+
+
+# ---------------------------------------------------------------- what a round costs
+
+def test_every_model_call_is_counted_even_one_cut_short():
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    class Counted(FakeListChatModel):
+        """Streams as hosted models do: the provider's own count comes with the last chunk, or never."""
+        words: int = 10
+
+        def _stream(self, messages, stop=None, run_manager=None, **kw):
+            for _ in range(self.words):
+                yield ChatGenerationChunk(message=AIMessageChunk(content="word "))
+            yield ChatGenerationChunk(message=AIMessageChunk(content="end.", usage_metadata={
+                "input_tokens": 900, "output_tokens": 11, "total_tokens": 911, "input_token_details": {"cache_read": 800}}))
+    used = []
+    r = Debate(Counted(responses=[""]), Counted(responses=[""], words=2000), [pro_wins], "quick", attempts=1,
+               on_usage=lambda seat, u: used.append((seat, u))).invoke(MOTION)
+    assert r["error"] is None and r["transcript"][1]["speed"]["stopped_early"]
+    pro = [u for s, u in used if s == "PRO 1"]
+    assert pro == [{"input": 900, "cached": 800, "output": 11, "estimated": False}] * 2
+    con = [u for s, u in used if s == "CON 1"]
+    assert len(con) == 2 and all(u["estimated"] and u["input"] > 50 and u["output"] > 100 for u in con)     # its count never came
+    assert [s for s, _ in used if s.startswith("judge")] == ["judge 1"]
+
+
+def test_a_refused_call_costs_nothing_and_a_judge_makes_two_calls_at_most():
+    calls = []
+
+    class Busy(Exception):
+        status_code = 429
+
+    class Judge(FakeListChatModel):
+        def _call(self, *a, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise Busy("try later")
+            return "I can't decide."
+
+        def with_structured_output(self, schema, **kw):
+            return self
+    used = []
+    r = Debate(speaker("a"), speaker("b"), [Judge(responses=[""])], "quick",
+               on_usage=lambda seat, u: used.append(seat)).invoke(MOTION)
+    assert r["ballots"][0]["winner"] is None and len(calls) == 2
+    assert used.count("judge 1") == 1
+
+
+def test_a_round_can_be_held_before_a_models_turn():
+    from debate_harness.graph import Cancelled
+    asked = []
+
+    def hold(id):
+        asked.append(id)
+        if len(asked) == 3:
+            raise Cancelled("enough")
+    r = Debate(speaker("a"), speaker("b"), [pro_wins], "quick", on_model=hold).invoke(MOTION)
+    assert asked[:2] == ["PRO 1 opening", "CON 1 opening"] and len(asked) == 3
+    assert r["stopped"] and len(r["transcript"]) == 2 and not r["ballots"]
+
+
+def test_made_up_quotes_are_checked_quickly():
+    import random, time
+    rnd = random.Random(7)
+    words = ["surveillance", "state", "power", "court", "record", "agency", "people", "warrant", "data", "abuse", "the", "of", "and", "to", "that"]
+    text = lambda n: " ".join(rnd.choice(words) for _ in range(n))
+    cards = {i: {"id": i, "tag": f"Card {i}", "cite": "Somebody 24", "text": text(300) + "."} for i in range(40)}
+    speech = " ".join(f"Sentence {k} says “{text(14)}” [#{k}]." for k in range(6))
+    t = time.time()
+    for end in range(1, 25):                        # as a turn is written: the whole of it so far, at every sentence
+        cited = scythe.cite(speech[: len(speech) * end // 24], cards)
+    assert len(cited.rejected) + len(cited.quotes) >= 5
+    assert time.time() - t < 3                      # took minutes: each made-up quote was compared with every passage
+
+
+def test_the_token_map_can_be_left_out_and_made_again():
+    from debate_harness import evidence
+    said = 'Soot is the danger: “soot from burning cities would block sunlight” [#12]. Also [#7] "allies fear abandonment".'
+    whole = Debate(lambda p: said, speaker("b"), format="quick", cards=CARDS).invoke(MOTION)["transcript"][0]
+    short = Debate(lambda p: said, speaker("b"), format="quick", cards=CARDS, token_map=False).invoke(MOTION)["transcript"][0]
+    assert "token_map" not in short and short["citation"] == whole["citation"]
+    assert evidence.token_map(short, {c["id"]: c for c in CARDS}) == whole["token_map"]

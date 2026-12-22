@@ -1,5 +1,5 @@
 """Request bodies."""
-from typing import Literal
+from typing import Annotated, Literal
 
 from ninja import Schema
 from pydantic import Field, field_validator
@@ -22,6 +22,7 @@ class DebateIn(Schema):
     speak: bool = True                                       # read the models' turns aloud
     listen: bool = True                                      # people speak their turns
     voice_speed: float = Field(1.0, ge=0.6, le=1.8)
+    sound: bool = True                                       # the page starting it plays sound (it isn't muted)
 
     @field_validator("format")
     @classmethod
@@ -38,3 +39,10 @@ class AnswerIn(Schema):
 
 class PlayedIn(Schema):
     n: int = Field(ge=0)
+    ago: float = Field(0.0, ge=0, le=600)                    # seconds since it began
+    before: list[tuple[int, Annotated[float, Field(ge=0, le=600)]]] = Field(default_factory=list, max_length=200)    # those before it, not yet told of
+
+
+class SoundIn(Schema):
+    page: str = Field(min_length=1, max_length=40)           # a name the page gave itself
+    on: bool

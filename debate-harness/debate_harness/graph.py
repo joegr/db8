@@ -14,7 +14,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, RetryPolicy, interrupt
 from pydantic import BaseModel, Field
-from . import evidence, prompts
+from . import evidence, meter, prompts
 from .formats import FORMATS, Crossfire, Format, Huddle, Speech
 from .models import HUMAN, TURN, NoAnswer, fit, label, resolve, speech_of, text_of, transient
 
@@ -72,17 +72,19 @@ def ballot_from_text(out: Any) -> dict:
     return b
 
 
-def judge_chain(model: Runnable, attempts: int) -> Runnable:
-    """Structured output where the model supports it, else the JSON the prompt asks for, read leniently."""
-    text = prompts.JUDGE | model | RunnableLambda(ballot_from_text)
+def judge_chain(model: Runnable, attempts: int, go_on: Callable[[Any], Any] = lambda x: x) -> Runnable:
+    """Structured output where the model supports it, else the JSON the prompt asks for, read leniently. Two calls at
+    most, each paid for: structured then plain, or plain twice. `go_on` is asked before the second (a stopped round
+    must not judge again)."""
+    text = RunnableLambda(go_on) | prompts.JUDGE | model | RunnableLambda(ballot_from_text)
     if isinstance(model, BaseChatModel):
         try:
             structured = prompts.JUDGE | model.with_structured_output(Ballot) | RunnableLambda(
                 lambda b: b.model_dump() if isinstance(b, BaseModel) else ballot_from_text(json.dumps(b)))
-            text = structured.with_fallbacks([text])
+            return structured.with_fallbacks([text])
         except (NotImplementedError, ValueError, TypeError):
             pass
-    return text.with_retry(stop_after_attempt=attempts, retry_if_exception_type=(NoAnswer, ConnectionError, TimeoutError))
+    return text.with_retry(stop_after_attempt=min(attempts, 2), retry_if_exception_type=(NoAnswer, ConnectionError, TimeoutError))
 
 
 def other(side: str) -> str:
@@ -107,6 +109,19 @@ def hang_up(client) -> int:
     return n
 
 
+def http_clients(model) -> list:
+    """The httpx clients a LangChain chat model talks through, so a hang-up reaches it mid-answer: Ollama's, and the
+    OpenAI and Anthropic SDKs' (other models stop at their next chunk instead)."""
+    out = []
+    for path in (("_client", "_client"), ("root_client", "_client"), ("_client", "_client", "_client")):
+        x = model
+        for a in path:
+            x = getattr(x, a, None)
+        if x is not None and hasattr(x, "_transport") and x not in out:
+            out.append(x)
+    return out
+
+
 class Cancelled(Exception):
     """The round was stopped mid-turn (Debate.cancel)."""
 
@@ -126,6 +141,12 @@ class Debate(Runnable):
     retrieve   with cards, give each turn only the `retrieve` cards that best fit it (the motion and the last turns),
                in the turn's own message, instead of every card in the shared prompt. The prompt stays short, so a
                small local model starts speaking sooner; quotes are still checked against all the cards.
+    token_map  keep, with each turn, which card span every token reads (long: most of a saved round). The counts drawn
+               from it are kept either way, and evidence.token_map() makes it again from the turn's text.
+    on_usage   called after every model call, judges and retries included, with its seat ("PRO 1", "judge 1") and what
+               it used: {"input", "cached", "output", "estimated"} (meter.py).
+    on_model   called with a turn's id before a model takes it (or a judge judges), on that turn's thread. It may wait,
+               or raise Cancelled to stop the round there; the turn is then taken again when the round is resumed.
 
     .invoke(motion or {"motion", "evidence"}) -> dict. .stream() yields events as they happen:
     ("start", result-so-far), ("status", text), ("speech" | "question" | "answer" | "note" | "ballot", item),
@@ -133,13 +154,15 @@ class Debate(Runnable):
 
     def __init__(self, pro: Any, con: Any, judges: list = (), format: str | Format = "standard", first: str = "pro",
                  attempts: int = 3, on_human: Callable[[dict], str] | None = None, checkpointer: Any = None,
-                 cards: list[dict] = (), live: bool = False, retrieve: int = 0):
+                 cards: list[dict] = (), live: bool = False, retrieve: int = 0, token_map: bool = True,
+                 on_usage: Callable[[str, dict], None] | None = None, on_model: Callable[[str], None] | None = None):
         self.format = FORMATS[format] if isinstance(format, str) else format
         if first not in ("pro", "con"):
             raise ValueError("first must be 'pro' or 'con'")
         if first == "con" and not self.format.coin_toss:
             raise ValueError(f"In {self.format.title} debates PRO speaks first")
         self.first, self.attempts, self.on_human = first, attempts, on_human
+        self.token_map, self.on_usage, self.on_model = token_map, on_usage, on_model
         self.side = {"A": first, "B": other(first)}
         self.models, self.labels = {}, {}
         for side, team in (("pro", pro), ("con", con)):
@@ -149,10 +172,11 @@ class Debate(Runnable):
             if len(team) != self.format.team_size:
                 raise ValueError(f"{self.format.title} needs {self.format.team_size} speaker(s) a side; {side.upper()} has {len(team)}")
             for n, m in enumerate(team, 1):
-                self.models[(side, n)], self.labels[f"{side.upper()} {n}"] = resolve(m), label(m)
+                seat = f"{side.upper()} {n}"
+                self.models[(side, n)], self.labels[seat] = meter.metered(resolve(m), seat, on_usage), label(m)
         self.team_label = {s: " + ".join(dict.fromkeys(v for k, v in self.labels.items() if k.startswith(s.upper()))) for s in ("pro", "con")}
         self.judge_labels = [label(j) for j in judges]
-        self.judges = [resolve(j) for j in judges]
+        self.judges = [meter.metered(resolve(j), f"judge {k}", on_usage) for k, j in enumerate(judges, 1)]
         self.live = live
         self.cards = {c["id"]: c for c in cards}
         self.retrieve = retrieve if cards else 0
@@ -160,6 +184,16 @@ class Debate(Runnable):
         self.cancelled = False
         self.status: dict[str, str] = {}
         self.graph = self._build(checkpointer or InMemorySaver())
+
+    def _estimate(self, model: Runnable, seat: str, prompt: Any, wrote: str):
+        """Tell on_usage of a call no meter saw: a function's or a program's."""
+        if self.on_usage and not isinstance(model, BaseChatModel):
+            self.on_usage(seat, meter.usage(len(prompt.to_string()), len(wrote), whole=False))
+
+    def _go_on(self, x: Any = None) -> Any:
+        if self.cancelled:
+            raise Cancelled()
+        return x
 
     # ------------------------------------------------------------ building the graph
 
@@ -190,10 +224,11 @@ class Debate(Runnable):
         return took
 
     def cancel(self):
-        """Stop now: hang up on any model mid-answer (Ollama then stops reading or writing), and fail the turn."""
+        """Stop now: hang up on any model mid-answer (the server then stops reading or writing), and fail the turn."""
         self.cancelled = True
         for m in [*self.models.values(), *self.judges]:
-            hang_up(getattr(getattr(m, "_client", None), "_client", None))      # ChatOllama's httpx client
+            for client in http_clients(m):
+                hang_up(client)
 
     def given(self, state: State, side: str) -> list[dict]:
         """The cards for one turn: those sharing the most rare words with the motion and the last two turns."""
@@ -231,7 +266,8 @@ class Debate(Runnable):
                 return self._final(head, words)[0]
         return ""
 
-    def _generate(self, model: Runnable, run_name: str, vars: dict, words: int, say: Callable | None) -> tuple[str, dict, str]:
+    def _generate(self, model: Runnable, run_name: str, vars: dict, words: int, say: Callable | None,
+                  seat: str = "") -> tuple[str, dict, str]:
         """Stream one answer, stopping once it is well past the word limit: words nobody hears aren't worth waiting for.
         With `say`, whole sentences are passed on as they settle. Returns (raw text, speed, what was passed on)."""
         stream = (prompts.DEBATER | model).with_config(run_name=run_name).stream(vars)
@@ -259,6 +295,8 @@ class Debate(Runnable):
             raise
         finally:
             getattr(stream, "close", lambda: None)()        # hangs up, so the server stops generating
+            if self.on_usage:
+                self._estimate(model, seat, prompts.DEBATER.invoke(vars), "" if acc is None else text_of(acc))
         if acc is None:
             raise NoAnswer("the model returned nothing")
         text = speech_of(acc)
@@ -269,6 +307,7 @@ class Debate(Runnable):
                  "output_tokens": counted or len(evidence.scythe.TOKEN.findall(text_of(acc))),
                  "output_tokens_estimated": not counted,     # word tokens, when the model didn't say (or was cut off)
                  "prompt_tokens": usage.get("input_tokens") or meta.get("prompt_eval_count"),
+                 "cached_tokens": (usage.get("input_token_details") or {}).get("cache_read"),
                  "prompt_eval_s": round(meta["prompt_eval_duration"] / 1e9, 2) if meta.get("prompt_eval_duration") else None,
                  "stopped_early": stopped}
         return text, speed, said
@@ -276,7 +315,10 @@ class Debate(Runnable):
     def _turn(self, side: str, n: int, run_name: str, state: State, instruction: str, words: int, ask: str,
               empty_ok=False, kind: str = "speech") -> dict:
         """One turn by one seat, by model or by person: its text, timing, and (with cards) its checked quotes."""
-        t, model, speed, said = time.time(), self.models[(side, n)], None, ""
+        model, speed, said = self.models[(side, n)], None, ""
+        if model is not HUMAN and self.on_model:
+            self.on_model(run_name)
+        t = time.time()
         seat = f"{side.upper()} {n}"
         write = get_stream_writer() if self.live else None
         given = self.given(state, side) if self.retrieve and kind != "note" else []
@@ -292,7 +334,7 @@ class Debate(Runnable):
             if not raw and not empty_ok:
                 raw = "(no speech)"
         else:
-            raw, speed, said = self._generate(model, run_name, self._vars(state, side, n, instruction, given), words, say)
+            raw, speed, said = self._generate(model, run_name, self._vars(state, side, n, instruction, given), words, say, seat)
         text, cut, cited = self._final(raw, words) if raw else ("", False, None)
         out = {"text": text, "words": len(text.split()), "cut": cut, "seconds": round(time.time() - t, 1)}
         if given:
@@ -308,7 +350,7 @@ class Debate(Runnable):
             write({"event": "done", "id": run_name, "seat": seat})
         if cited:
             m, tmap = evidence.turn_metrics(cited.text, cited, self.cards)
-            out.update(citation=m, **cited.public(), token_map=tmap, case_markdown=cited.markdown())
+            out.update(citation=m, **cited.public(), **({"token_map": tmap} if self.token_map else {}), case_markdown=cited.markdown())
         return out
 
     def _speech(self, i: int, seg: Speech):
@@ -355,8 +397,8 @@ class Debate(Runnable):
             return {"notes": [{"segment": i, "kind": "note", "side": side, "seat": who, "before": seg.before, **said}]} if said["text"] else {}
         return node
 
-    def _judge(self, name: str, model: Runnable):
-        chain = None if model is HUMAN else judge_chain(model, self.attempts).with_config(run_name=f"judge {name}")
+    def _judge(self, jid: str, name: str, model: Runnable):
+        chain = None if model is HUMAN else judge_chain(model, self.attempts, self._go_on).with_config(run_name=f"judge {name}")
         speakers = ", ".join(self.labels)
 
         def node(state: State) -> dict:
@@ -368,11 +410,16 @@ class Debate(Runnable):
                 b = read_ballot(str(interrupt({"kind": "ballot", "seat": "judge", "ask": "Who won? Type pro or con, then your reason."})))
                 b = b or {"winner": None, "error": "no verdict given"}
             else:
+                if self.on_model:
+                    self.on_model(jid)
                 try:
                     b = chain.invoke(vars)
+                    if self.on_usage:
+                        self._estimate(model, jid, prompts.JUDGE.invoke(vars), json.dumps(b))
                 except Cancelled:
                     raise
                 except Exception as e:          # one judge failing is one ballot missing, not a lost debate
+                    self._go_on()               # hung up on: the round was stopped, which is no failure of the judge's
                     b = {"winner": None, "error": f"{type(e).__name__}: {e}"}
             return {"ballots": [{"judge": name, **b}]}
         return node
@@ -417,7 +464,7 @@ class Debate(Runnable):
             else:
                 g.add_edge(nid, after)
         for jid, name, model in zip(judges, self.judge_labels, self.judges):
-            g.add_node(jid, self._judge(name, model))
+            g.add_node(jid, self._judge(jid, name, model))
             self.status[jid] = f"{name} is judging"
         if judges:
             g.add_node("tally", tally)

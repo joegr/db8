@@ -20,6 +20,7 @@ This module needs only httpx, so other projects (the debate harness) load it by 
 from __future__ import annotations
 import difflib, json, os, re, unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 import httpx
 
@@ -228,8 +229,10 @@ def snap(text: str, start: int, end: int) -> tuple[int, int] | None:
 FOLD = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "\u00a0": " "})
 
 
+@lru_cache(maxsize=2048)            # a debate looks in the same few dozen cards again and again
 def folded(text: str) -> tuple[str, list[int]]:
-    """Text with quotes, dashes, case and runs of spaces made uniform, and where each of its characters came from."""
+    """Text with quotes, dashes, case and runs of spaces made uniform, and where each of its characters came from.
+    (Shared between callers: don't change the list.)"""
     out, where, space = [], [], False
     for i, ch in enumerate(unicodedata.normalize("NFC", text)):
         ch = ch.translate(FOLD).lower()
@@ -252,10 +255,54 @@ class Found:
     said: str           # what the writer wrote
 
 
+@lru_cache(maxsize=8192)            # a turn is checked again at each new sentence: each quote is looked for once
+def closest(text: str, said: str, floor: float) -> tuple[float, int, int] | None:
+    """The run of tokens in `text` most like `said`, of about as many tokens: (similarity, start, end), or None if
+    none is at least `floor` alike. Slides a window over the text. Comparing letter by letter is slow, so a window is
+    first held to a bound that can't be too low (how many letters the two share, in any order), kept up to date as
+    the window moves; the few that could still win are compared in full. The answer is the same as comparing all."""
+    f_text, where = folded(text)
+    f_said = folded(said)[0].strip(" .,;:")
+    toks, n = tokens(text), len(TOKEN.findall(said))
+    # Where each token begins and ends in the folded text. Rare letters that change length when folded or composed
+    # break that count, so then each window is folded on its own.
+    whole = len(f_text) == len(where) and unicodedata.is_normalized("NFC", text)
+    at = {i: k for k, i in enumerate(where)} if whole else {}
+    m = difflib.SequenceMatcher(None, "", f_said, autojunk=False)
+    need: dict[str, int] = {}
+    for ch in f_said:
+        need[ch] = need.get(ch, 0) + 1
+    best = (0.0, 0, 0)
+    for size in {n - 1, n, n + 1} - {0}:
+        have: dict[str, int] = {}
+        shared = lo = hi = 0                        # the window is f_text[lo:hi], and shares this many letters
+        for s in range(0, max(1, len(toks) - size + 1)):
+            if not toks:
+                break
+            a, b = toks[s][0], toks[min(s + size, len(toks)) - 1][1]
+            if whole:
+                to_lo, to_hi = at[a], at[b - 1] + 1
+                for ch in f_text[hi:to_hi]:
+                    have[ch] = have.get(ch, 0) + 1
+                    shared += have[ch] <= need.get(ch, 0)
+                for ch in f_text[lo:to_lo]:
+                    shared -= have[ch] <= need.get(ch, 0)
+                    have[ch] -= 1
+                lo, hi = to_lo, to_hi
+                bound = 2.0 * shared / ((hi - lo + len(f_said)) or 1)
+                if bound < floor or bound <= best[0]:
+                    continue
+            m.set_seq1(f_text[lo:hi] if whole else folded.__wrapped__(text[a:b])[0])
+            sim = m.ratio()
+            if sim > best[0]:
+                best = (sim, a, b)
+    return best if best[2] and best[0] >= floor else None
+
+
 def find_quote(card: dict, said: str, min_similarity: float = 0.88) -> Found | None:
     """Where the card says `said`. The quote returned is always the card's own words at their offsets: when the
     writer's words differ slightly, the card's words replace them ("repaired"); when they differ more, None."""
-    text, said = card.get("text", ""), said.strip().strip("\"'“”‘’").strip()
+    text, said = card.get("text", ""), unicodedata.normalize("NFC", said).strip().strip("\"'“”‘’").strip()
     if len(TOKEN.findall(said)) < 2:
         return None
 
@@ -270,30 +317,21 @@ def find_quote(card: dict, said: str, min_similarity: float = 0.88) -> Found | N
     if i >= 0:
         return quote(i, i + len(said), "exact")
     f_text, where = folded(text)
-    f_said = folded(said)[0].strip(" .,;:")
+    f_said = folded(said)[0].strip(" .,;:…")
     k = f_text.find(f_said)
     if k >= 0 and f_said:
         return quote(where[k], where[k + len(f_said) - 1] + 1, "normalized")
-    # A few words changed: slide a window of the same number of tokens over the card and keep the closest.
-    toks, n = tokens(text), len(TOKEN.findall(said))
-    best = (0.0, None)
-    for size in {n - 1, n, n + 1} - {0}:
-        for s in range(0, max(1, len(toks) - size + 1)):
-            a, b = toks[s][0], toks[min(s + size, len(toks)) - 1][1]
-            sim = difflib.SequenceMatcher(None, folded(text[a:b])[0], f_said, autojunk=False).ratio()
-            if sim > best[0]:
-                best = (sim, (a, b))
-    if best[1] and best[0] >= min_similarity:
-        return quote(*best[1], "repaired", best[0])
-    return None
+    # A few words changed: the passage of about as many tokens that is most like it.
+    near = closest(text, said, min_similarity)
+    return quote(near[1], near[2], "repaired", near[0]) if near else None
 
 
 # “words” [#12], [#12] “words”, or [#12: words]: the card named right beside the quote. Straight quotes too.
-CITED = re.compile(r"""[“"](?P<w1>[^”"\n]{1,600}?)[”"]\s*\[#?(?P<c1>\d+)\]"""
-                   r"""|\[#?(?P<c2>\d+)\]\s*[:,—–-]?\s*[“"](?P<w2>[^”"\n]{1,600}?)[”"]"""
-                   r"""|\[#(?P<c3>\d+):\s*(?P<w3>[^\]\n]{3,}?)\]"""
-                   r"""|[“"](?P<w4>[^”"\n]{1,600}?)[”"]""")       # any other quote: its card is named elsewhere in the sentence, or not at all
-MARKER = re.compile(r"\[#(\d+)\]")
+CITED = re.compile(r"""[“"](?P<w1>[^”"\n]{1,1500}?)[”"]\s*\[#?(?P<c1>\d{1,9})\]"""
+                   r"""|\[#?(?P<c2>\d{1,9})\]\s*[:,—–-]?\s*[“"](?P<w2>[^”"\n]{1,1500}?)[”"]"""
+                   r"""|\[#(?P<c3>\d{1,9}):\s*(?P<w3>[^\]\n]{3,1500}?)\]"""
+                   r"""|[“"](?P<w4>[^”"\n]{1,1500}?)[”"]""")       # any other quote: its card is named elsewhere in the sentence, or not at all
+MARKER = re.compile(r"\[#(\d{1,9})\]")
 SENTENCE = re.compile(r"(?<=[.!?])[”\"’)]*\s+|\n")
 
 
@@ -350,7 +388,8 @@ def cite(generated: str, cards: dict[int, dict], min_similarity: float = 0.88, m
     """Check every quote in a generated text against the cards.
 
     A quote with a card number beside it ([#12] “…” or “…” [#12]) is the speaker saying "this card says": it is
-    checked against that card, then the rest, and if no card holds it, it is rejected. A quote whose card is named
+    checked against that card, then the rest (which must have those very words: words nearly like some other card's
+    aren't that card's), and if no card holds it, it is rejected. A quote whose card is named
     elsewhere in its sentence is checked the same way, but is only rejected if it is long enough to be a claim
     (`min_loose_words`): a one-word "scare quote" is just speech. A quote naming no card counts only if some card has
     those exact words and it is at least `min_unnamed_words` long; otherwise it is left as written.
@@ -365,7 +404,7 @@ def cite(generated: str, cards: dict[int, dict], min_similarity: float = 0.88, m
             continue
         found = find_quote(cards[cid], said, min_similarity) if cid in cards else None
         if not found and (beside or cid is not None):          # the wrong card named, or a misremembered card: look in the rest
-            found = next((f for c in cards.values() if c["id"] != cid and (f := find_quote(c, said, min_similarity))), None)
+            found = next((f for c in cards.values() if c["id"] != cid and (f := find_quote(c, said, 1.0)) and f.how != "repaired"), None)
         if not found and cid is None and len(tokens(said)) >= min_unnamed_words:
             found = next((f for c in cards.values() if (f := find_quote(c, said, 1.0)) and f.how != "repaired"), None)
         before = generated[last:m.start()]

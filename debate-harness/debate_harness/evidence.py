@@ -82,6 +82,12 @@ def turn_metrics(text: str, cited, cards: dict[int, dict]) -> dict:
             "unsourced_numbers": sum(1 for x in own_numbers if x not in in_cards)}, tmap
 
 
+def token_map(turn: dict, cards: dict[int, dict]) -> list[dict]:
+    """The card span each token of a finished turn reads, or none, made again from its text and its checked quotes."""
+    return scythe.Cited(turn["text"], [{**q, "_card_text": cards[q["card"]]["text"]} for q in turn.get("quotes") or []
+                                       if q["card"] in cards]).token_map()
+
+
 def summarize(entries: list[dict]) -> dict:
     """Totals for a set of turns: citation and speed."""
     def total(k):

@@ -1,5 +1,6 @@
 /** A new round: the motion, the format, who sits in each seat (a model, or you), the judges, the cards, the voices. */
 import { api } from '../lib/api.js'
+import { auth } from '../lib/auth.js'
 import { clear, h } from '../lib/dom.js'
 import { player } from '../lib/player.js'
 
@@ -14,11 +15,11 @@ export async function homePage(root) {
   const errorBox = h('p.error', { hidden: true })
 
   if (debates.live) {
-    root.append(h('p.error', {}, h('span.live-dot', {}), 'A round is going on: ', h('a', { href: `#/debates/${debates.live.id}` }, debates.live.motion),
-      '. One round runs at a time.'))
+    root.append(h('p.error', {}, h('span.live-dot', {}), auth.config.accounts ? 'Your round is going on: ' : 'A round is going on: ',
+      h('a', { href: `#/debates/${debates.live.id}` }, debates.live.motion), auth.config.accounts ? '.' : '. One round runs at a time.'))
   }
   for (const r of debates.live ? [] : debates.unfinished.slice(0, 1)) {
-    root.append(h('p.error', {}, 'The server stopped in the middle of a round: ', h('a', { href: `#/debates/${r.id}` }, r.motion), '. You can resume it.'))
+    root.append(h('p.error', {}, r.paused ? 'A round is paused: ' : 'The server stopped in the middle of a round: ', h('a', { href: `#/debates/${r.id}` }, r.motion), '. You can resume it.'))
   }
   if (models.error) root.append(h('p.error', {}, models.error, '. Start it, then reload.'))
 
@@ -34,8 +35,10 @@ export async function homePage(root) {
   const pro = h('div'), con = h('div')
   const firstBox = h('label.field', {}, h('span', {}, 'Who speaks first'),
     h('select', {}, h('option', { value: 'pro' }, 'PRO'), h('option', { value: 'con' }, 'CON')))
-  const judges = h('div.checks', {}, ...choices.map((m, k) => h('label', {},
-    h('input', { type: 'checkbox', value: m, checked: (last.judges || [best]).includes(m) && k < 5 }), m.replace(/^ollama:/, ''))))
+  const judgeChoices = models.judges || choices
+  const judging = last.judges || [models.judge || best]      // one, unless you chose others: each judge reads the whole round
+  const judges = h('div.checks', {}, ...judgeChoices.map((m, k) => h('label', {},
+    h('input', { type: 'checkbox', value: m, checked: judging.includes(m) && k < 5 }), m.replace(/^ollama:/, ''))))
   const cardSet = h('select', {}, h('option', { value: '' }, 'None: arguments only'),
     ...sets.map((s) => h('option', { value: s.name, selected: s.name === (last.cards ?? sets[0]?.name) }, `${s.name} (${s.cards} cards)`)))
   const fresh = last.per_turn === undefined          // rounds before cards were given turn by turn kept 12 in all
@@ -102,7 +105,7 @@ export async function homePage(root) {
       start.disabled = true
       try {
         if (body.speak) await player.unlock()        // this click is what lets the page play sound
-        const r = await api('POST', '/debates', body)
+        const r = await api('POST', '/debates', { ...body, sound: !player.muted })
         location.hash = `#/debates/${r.id}`
       } catch (e) {
         errorBox.textContent = e.status === 409 ? `${e.message}. Open it, or stop it first.` : e.message
@@ -115,7 +118,7 @@ export async function homePage(root) {
   h('label.field', {}, h('span', {}, 'Format'), format, formatNote),
   h('div.seats', {}, pro, con),
   firstBox,
-  h('div.field', {}, h('span', {}, 'Judges'), choices.length ? judges : h('p.muted', {}, 'No models to judge.'),
+  h('div.field', {}, h('span', {}, 'Judges'), judgeChoices.length ? judges : h('p.muted', {}, 'No models to judge.'),
     h('small', {}, 'None checked: nobody wins, the round is only for practice.')),
   h('div.field', {}, h('span', {}, 'Evidence'),
     h('div.row', {}, cardSet, h('span', {}, 'the'), cardLimit, h('span', {}, 'cards most relevant to the motion')),
@@ -127,12 +130,25 @@ export async function homePage(root) {
       h('label', {}, speak, 'Read the models’ turns aloud'),
       h('label', {}, listen, 'Speak my turns (else type them)')),
     h('div.row.small', {}, 'Voice speed', speed, speedOut)),
+  sentTo(models.sent_to),
   errorBox,
   h('div.row', {}, start),
+  auth.me ? h('p.small.muted', {}, `${auth.me.rounds_today} of your ${auth.me.rounds_per_day} rounds today.`) : null,
   debates.memory.ok ? null : h('p.small.muted', {}, `If the server stops, this round can’t be resumed: ${debates.memory.why}.`))
 
   root.append(h('section.gap', {}, h('h1', {}, 'New round'), form))
   form.addEventListener('change', warmSoon)
   motion.addEventListener('input', warmSoon)
   warmSoon()
+}
+
+/** Before anyone starts: who outside this server gets the round's words and voices (GET /api/models says). */
+function sentTo(to) {
+  if (!to) return null
+  const parts = []
+  const list = (xs) => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]
+  if (to.text?.length) parts.push(`The round’s words, yours included, go to ${list(to.text)}, whose models write the other turns.`)
+  if (to.voice) parts.push(`When you speak a turn, your voice goes to ${to.voice} to be written down.`)
+  if (to.speech) parts.push(`The models’ turns are spoken by ${to.speech}.`)
+  return parts.length ? h('p.small.muted', {}, parts.join(' ')) : null
 }

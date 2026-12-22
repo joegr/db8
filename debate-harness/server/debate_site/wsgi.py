@@ -11,6 +11,6 @@ application = get_wsgi_application()
 
 from django.conf import settings  # noqa: E402
 
-if settings.PRELOAD:
+if settings.PRELOAD and settings.RUN_ROUNDS == "here":
     from arena.apps import preload  # noqa: E402
     preload()

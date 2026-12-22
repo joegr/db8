@@ -55,11 +55,14 @@ def body(**kw):
 
 def until(r, event, timeout=10, **match):
     """The first event of a kind (with these fields) in a round's log, waiting for it."""
-    end = time.time() + timeout
+    end, seen = time.time() + timeout, 0
     while time.time() < end:
-        for e in r.after(0, 0.2):
+        for e in r.after(seen, 0.2):        # waits for new events: never spins, which would starve the round's thread
+            seen = e["seq"] + 1
             if e["event"] == event and all(e.get(k) == v for k, v in match.items()):
                 return e
+        if r.finished and seen >= len(r.events):
+            break
     raise AssertionError(f"no {event} {match}: {[e['event'] for e in r.events]}")
 
 
@@ -213,6 +216,8 @@ def test_the_form_warms_the_first_prompt(server, monkeypatch):
     while not warmed and time.time() < end:
         time.sleep(0.02)
     assert warmed == [("We should ban homework", 4)]
+    while live._warming.locked() and time.time() < end:     # one warm-up at a time: the next needs this one done
+        time.sleep(0.02)
     assert server.post("/api/debates/warm", body(pro=["cmd:ls"]), content_type="application/json").status_code == 422
 
 
@@ -235,3 +240,34 @@ def test_a_turn_takes_one_answer_even_from_two_pages(server):
     until(rnd, "result")
     said = [e["text"] for e in server.get(f"/api/debates/{id}").json()["transcript"] if e["seat"] == "CON 1"]
     assert said == ["My constructive.", "My rebuttal."]
+
+
+def test_hosted_models_are_offered_by_name_never_by_spec(server, monkeypatch):
+    from arena import hosted
+    monkeypatch.setenv("FAKE_HOST_KEY", "not-a-real-key")
+    url = "https://models.example.invalid/v1?key=FAKE_HOST_KEY#qwen3-235b"
+    with override_settings(MODELS=[f"big={url}", "openai:gpt-test"], JUDGE_MODELS=[f"big={url}"], MAX_TOKENS=900):
+        got = server.get("/api/models").json()
+        assert got["models"][:2] == ["big", "openai:gpt-test"] and got["judges"][0] == "big" and "openai:gpt-test" not in got["judges"]
+        assert "example" not in json.dumps(got["models"] + got["judges"]) and "FAKE_HOST_KEY" not in json.dumps(got)   # names only
+        assert got["sent_to"] == {"text": ["models.example.invalid", "OpenAI"], "voice": None, "speech": None}     # who gets what
+        with override_settings(TTS="google", STT="google"):
+            to = server.get("/api/models").json()["sent_to"]
+            assert to["voice"] == "Google Cloud Speech-to-Text" and to["speech"] == "Google Cloud Text-to-Speech"
+        m = hosted.model("big")
+        assert type(m).__name__ == "ChatOpenAI" and m.max_tokens == 900 and m.stream_usage and m.model_name == "qwen3-235b"
+        assert m.openai_api_base == "https://models.example.invalid/v1"
+        for spec in (url, "https://elsewhere.invalid/v1#m", "py:os:system", "cmd:sh", "anthropic:claude-x"):
+            r = server.post("/api/debates", body(pro=[spec]), content_type="application/json")
+            assert r.status_code == 422, spec                          # a page can't name a spec, only a name
+        r = server.post("/api/debates", body(judges=["openai:gpt-test"]), content_type="application/json")
+        assert r.status_code == 422 and "to judge" in r.json()["detail"]
+    with pytest.raises(ValueError):
+        hosted.parse(["https://models.example.invalid/v1?key=K#m"])   # a URL must be given a name
+
+
+def test_hosted_models_need_no_ollama(server, monkeypatch):
+    monkeypatch.setattr(catalog, "ollama_models", lambda: ([], "Ollama isn't answering"))
+    with override_settings(MODELS=["openai:gpt-test"], MODEL=""):
+        got = server.get("/api/models").json()
+        assert got["error"] is None and got["models"][0] == "openai:gpt-test"

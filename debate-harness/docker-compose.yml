@@ -1,0 +1,91 @@
+# The whole server on one computer, as it runs at scale: a web tier, two workers, Postgres, and Redis. Rounds and
+# audio go in a volume the web and workers share (DEBATE_RUNS); in the cloud, point DEBATE_S3_BUCKET at a bucket
+# instead. Out of the box it uses the demo models and the demo voice, so it needs no keys:
+#   docker compose up --build            then open http://localhost:8000
+#   docker compose up --scale worker=4   more workers
+# For real models and voices, put them in a .env file beside this one (never in this file): DEBATE_MODELS,
+# DEBATE_JUDGE_MODELS, the provider's key variable, DEBATE_TTS=google, DEBATE_STT=google, and
+# GOOGLE_APPLICATION_CREDENTIALS (with the key file mounted).
+x-app: &app
+  build: {context: .., dockerfile: debate-harness/Dockerfile}     # the repository's root: see the Dockerfile
+  image: debate-harness
+  restart: unless-stopped
+  environment:
+    SECRET_KEY: ${SECRET_KEY:-compose-on-this-computer-only}
+    ALLOWED_HOSTS: localhost,127.0.0.1
+    DATABASE_URL: postgres://debate:debate@postgres:5432/debate
+    DEBATE_REDIS_URL: redis://redis:6379/0
+    DEBATE_CHECKPOINTS: postgres
+    DEBATE_RUNS: /data/runs
+    DEBATE_ACCOUNTS: ${DEBATE_ACCOUNTS:-1}
+    DEBATE_DEMO: ${DEBATE_DEMO:-1}
+    DEBATE_MODELS: ${DEBATE_MODELS:-}
+    DEBATE_JUDGE_MODELS: ${DEBATE_JUDGE_MODELS:-}
+    DEBATE_TTS: ${DEBATE_TTS:-demo}
+    DEBATE_STT: ${DEBATE_STT:-demo}
+    DEBATE_USD_PER_ROUND: ${DEBATE_USD_PER_ROUND:-1}
+    DEBATE_USD_PER_DAY_EACH: ${DEBATE_USD_PER_DAY_EACH:-5}
+    DEBATE_USD_PER_DAY: ${DEBATE_USD_PER_DAY:-100}
+    DEBATE_AWAY_S: ${DEBATE_AWAY_S:-60}
+    DEBATE_TURN_MINUTES: ${DEBATE_TURN_MINUTES:-15}
+    DEBATE_PACE: ${DEBATE_PACE:-1}
+    DEBATE_MAX_ROUNDS: ${DEBATE_MAX_ROUNDS:-200}
+    DEBATE_WORKER_ROUNDS: ${DEBATE_WORKER_ROUNDS:-25}
+  volumes:
+    - runs:/data/runs
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  setup:
+    <<: *app
+    command: ["server/start.sh", "setup"]
+    restart: "no"
+
+  web:
+    <<: *app
+    command: ["server/start.sh", "web"]
+    ports: ["127.0.0.1:8000:8080"]          # this computer only
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["server/start.sh", "worker"]
+    deploy: {replicas: 2}
+    stop_grace_period: 30s                  # time to hand its rounds to the others
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: {POSTGRES_USER: debate, POSTGRES_PASSWORD: debate, POSTGRES_DB: debate}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "debate"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  runs:
+  pg:
+  redis:

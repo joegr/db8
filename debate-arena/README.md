@@ -102,7 +102,7 @@ To ask the computer judge again (it needs Ollama and the same model):
 
 `qwen3:8b` gave the same words each time on the computer this was tried on, once for a model just loaded and once for one already in memory, so the command asks both ways. Another computer or version of Ollama may answer in other words. A different answer is a reason to look closer, not proof of cheating.
 
-If a match can't be finished, because its stored record was damaged or the arena stopped it, the organizer can order a rematch: the same two people and sides, from the start. A match whose result was already sealed can't be replayed. Checkers name every rematch.
+If a match can't be finished, because its stored record was damaged or the arena stopped it, the organizer can order a rematch: the same two people and sides, from the start. A match whose result was already sealed can't be replayed, and one match can have nine rematches at most. If the ninth can't be finished either, the tournament stays unfinished. Checkers name every rematch.
 
 Records saved by earlier versions still open. The checkers say which of these things they lack.
 

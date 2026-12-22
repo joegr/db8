@@ -429,3 +429,89 @@ def test_a_rematch_nobody_could_order_is_refused_by_both(app, monkeypatch):
         with store.write():
             bad["proofs"][-1] = store._proof(store._append([tx]), tx["digest"])
         refused(both(x={"tournament": bad}), "x", "rematch was ordered", "isn't being played")
+
+
+# ------------------------------------------------------------------ what one player could do to everyone else
+
+
+def test_nobody_can_take_a_matchs_id(app):
+    org, who, t, v = bracket(app)
+    ms, eve = v["rounds"][0]["matches"], Person(app, "eve")
+    mine = {"topic": TOPIC, "motion": MOTION, "format": "quick", "players": {"pro": "eve", "con": "open"}, "judge": JUDGE, "tournament": None}
+    for match, again in (("r2-m1", 0), ("r2-m1", 1), ("r4-m2", rules.REMATCHES), ("r64-m32", 0)):
+        r = eve.send(rules.match_debate(t, match, again), 0, ZERO, "create", mine)
+        assert r.status_code == 409 and "kept for a tournament" in r.json()["detail"]
+    assert eve.send(secrets.token_hex(16), 0, ZERO, "create", mine).status_code == 200
+    for m in ms:
+        play(app, org, who, t, m)
+    run(app)
+    app.state.live.sweep()
+    run(app)
+    final = org.get(f"/api/tournaments/{t}")["rounds"][1]["matches"][0]
+    assert [who[final[s]].get(f"/api/debates/{rules.match_debate(t, final['id'])}")["stage"] for s in ("a", "b")] == ["round"] * 2
+
+
+def test_a_matchs_id_is_kept_from_the_moment_its_tournament_is_made(app):
+    org, eve = Person(app, "org"), Person(app, "eve")
+    t = secrets.token_hex(16)
+    cup = {"name": "Open", "topic": TOPIC, "motion": MOTION, "format": "quick", "size": 4, "judge": "organizer"}
+    assert org.send(t, 0, ZERO, "create", cup).status_code == 200
+    code = org.get(f"/api/tournaments/{t}")["codes"]["entrant"]
+    known = eve.http.post("/api/invitations", json={"text": code}).json()["log"]            # the code gives the tournament's id
+    debate = {"topic": TOPIC, "motion": MOTION, "format": "quick", "players": {"pro": "eve", "con": "open"}, "judge": JUDGE, "tournament": None}
+    for body in (debate, cup):                      # nobody has entered yet, and there is no bracket
+        r = eve.send(rules.match_debate(known, "r2-m1"), 0, ZERO, "create", body)
+        assert r.status_code == 409 and "kept for a tournament" in r.json()["detail"]
+
+
+def test_a_match_has_only_so_many_rematches(app, monkeypatch):
+    org, who, t, v = bracket(app, 2)
+    m, store = v["rounds"][0]["matches"][0], app.state.store
+    monkeypatch.setattr(store, "frozen", lambda *a: True)
+    got = [order(org, t, m, rules.match_debate(t, m["id"], n)) for n in range(rules.REMATCHES + 1)]
+    assert [r.status_code for r in got] == [200] * rules.REMATCHES + [409] and "at most" in got[-1].json()["detail"]
+    assert store.state(t)["rounds"][0]["matches"][0]["again"] == rules.REMATCHES
+
+
+def test_true_isnt_one(app):
+    org, a, b = (Person(app, n) for n in ("org", "ann", "bob"))
+    t = secrets.token_hex(16)
+    org.send(t, 0, ZERO, "create", {"name": "Open", "topic": TOPIC, "motion": MOTION, "format": "quick", "size": 2, "judge": "organizer"})
+    code = org.get(f"/api/tournaments/{t}")["codes"]["entrant"]
+    i = a.http.post("/api/invitations", json={"text": code}).json()
+    assert a.send(t, True, i["head"], "join", {}, code).status_code == 409
+    assert a.join(code).status_code == 200 and b.join(code).status_code == 200
+    m = close(app, org, t)["rounds"][0]["matches"][0]
+    d, who = rules.match_debate(t, m["id"]), {"ann": a, "bob": b}
+    pro, con = who[m["a"]], who[m["b"]]
+    pro.get(f"/api/debates/{d}"), con.get(f"/api/debates/{d}")
+    said, head = [{"say": "Yes."}], pro.get(f"/api/debates/{d}")["head"]
+    assert pro.send(d, True, head, "turn", {"slot": 0, "segments": said}).status_code == 409
+    assert pro.send(d, 1, head, "turn", {"slot": False, "segments": said}).status_code == 409
+    assert pro.speak(d).status_code == 200 and con.act(d, "turn", {"slot": True, "segments": said}).status_code == 409
+    assert con.speak(d).status_code == 200
+    assert pro.send(secrets.token_hex(16), False, ZERO, "create", {"topic": TOPIC, "motion": MOTION, "format": "quick", "players": {"pro": pro.name, "con": BOT}, "judge": JUDGE, "tournament": None}).status_code == 409
+    app.state.store.checked.clear()                 # as after a restart: everything still opens
+    assert app.state.store.state(t)["stage"] == app.state.store.state(d)["stage"] == "round"
+
+
+def test_both_checkers_refuse_true_for_a_number():
+    f = Forger()
+    assert both(x=f.record(start(), *FOUR[:2]))["x"]["ok"]
+    bad = both(slot=f.record(start(), FOUR[0], ("bob", "turn", {**FOUR[1][2], "slot": True})), zero=f.record(start(), ("ann", "turn", {**FOUR[0][2], "slot": False})))
+    assert not [k for k, x in bad.items() if x["ok"]]
+
+
+def test_nothing_is_hidden_in_a_speech_a_resignation_or_a_ballot(app):
+    org, who, t, v = bracket(app, 2)
+    m = v["rounds"][0]["matches"][0]
+    d, a, b = rules.match_debate(t, m["id"]), who[m["a"]], who[m["b"]]
+    a.get(f"/api/debates/{d}"), b.get(f"/api/debates/{d}")
+    deep = json.loads("[" * 900 + "]" * 900)
+    for x in (deep, "a note nobody is shown"):
+        assert a.act(d, "turn", {"slot": 0, "segments": [{"say": "Yes."}], "x": x}).status_code == 422
+        assert a.act(d, "forfeit", {"side": "pro", "why": "resigned", "x": x}).status_code == 422
+    for i in range(4):
+        assert who[m["ab"[i % 2]]].speak(d).status_code == 200
+    assert org.act(d, "ballot", {**BALLOT[2], "x": deep}).status_code == 422
+    assert org.act(d, "ballot", BALLOT[2]).status_code == 200

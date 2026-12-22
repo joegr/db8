@@ -32,6 +32,8 @@ log = logging.getLogger("arena")
 HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{2,19}")
 RESERVED = {"open", "computer", "server", "pro", "con", "judge", "admin", "cardbot", "arena"}
 SESSION_HOURS, MAX_ACTIVE = 12, 3
+# What a person may put in these, and nothing more: an extra field is shown to nobody, and could be nested too deeply to read back.
+FIELDS = {"turn": {"slot", "segments"}, "forfeit": {"side", "why"}, "ballot": {"winner", "points", "reason"}}
 # Limits by address are set for a school or club behind one network. Guessing is limited by person instead.
 SIGNUPS_AN_HOUR, SIGNINS_A_MINUTE = 500, 600
 
@@ -462,7 +464,9 @@ def create_app(data: Path, library: Path | None = None, redis_url: str | None = 
         if set(core) != rules.CORE | {"seen"} or not isinstance(core["seen"], dict) or core["by"] != handle or not isinstance(core["body"], dict) or not re.fullmatch(r"[0-9a-f]{32}", str(core["log"])):
             raise HTTPException(422, "That isn't an event of yours.")
         limit("event", handle, 60, 60)
-        n, kind, body, new = core["log"], core["kind"], core["body"], {}
+        n, kind, body, new = core["log"], str(core["kind"]), core["body"], {}
+        if set(body) != FIELDS.get(kind, set(body)):
+            raise HTTPException(422, f"A {kind} has something in it that doesn't belong.")
         key = store.one("SELECT key FROM accounts WHERE handle=?", handle)["key"]
         time_taken = None
         with store.write():

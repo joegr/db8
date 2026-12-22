@@ -227,7 +227,7 @@ export async function debate(id, alive) {
     time?.draw(d.due);
     box = yours && started ? composer(d, refresh) : null;
     const status = d.stage === 'open' ? 'Waiting for an opponent to join. No time runs until they do.'
-      : d.stage === 'round' && !started ? (playing ? `The clock starts when the other debater opens this page.${d.meet_by ? ` If they never come by ${hour(d.meet_by)}, you win the match. If you both come but miss each other, the whole tournament stops, so keep this page open.` : ''}` : 'The clock starts when both debaters are here.')
+      : d.stage === 'round' && !started ? (playing ? `The clock starts when the other debater opens this page.${d.meet_by ? ` If you are here at ${hour(d.meet_by)} and they aren’t, you win the match. Keep this page open: if you leave, they can win it the same way, and if you both came and left, the whole tournament stops.` : ''}` : 'The clock starts when both debaters are here.')
         : d.stage === 'round' && !yours ? h('span.waiting', {}, `${person(d.due.who)} is up: ${d.due.name}${d.due.kind === 'speech' ? '' : `, ${d.due.kind}`}`)
           : d.stage === 'judging' && !judging ? (d.judge === 'open' ? 'Every speech is given. It waits for a judge to join.' : h('span.waiting', {}, `${person(d.judge)} is judging`)) : null;
     writing = h('article.turn', { hidden: true, 'aria-live': 'off' }, h('p.small.soft', {}, 'Being written now. Quotes are checked when it’s given.'), h('p.speech'));
@@ -236,9 +236,9 @@ export async function debate(id, alive) {
     const other = d.role === 'pro' ? 'con' : 'pro';
     const vouch = playing && ['complete', 'void'].includes(d.stage) ? h('p.small', { role: 'status' }, 'This device is checking the record.') : null;
     if (vouch) confirmResult(d.id).then(() => { vouch.textContent = 'This device checked the whole record, and signed that this is how it ended. Nobody can show another ending as yours.'; }, (e) => { vouch.className = 'error'; vouch.textContent = `This device didn’t sign for this result. ${e.message}`; });
-    const result = d.stage === 'void' ? h('p.error', {}, d.why === NOBODY ? 'Neither debater came in time, so nobody won and both are out of the tournament.' : d.why === MISSED ? 'You both came, but never at the same time. Nobody won, and the tournament stopped here.' : d.why === STOPPED ? 'The tournament stopped before this match began, so it won’t be played.' : `This round was stopped and counts for nobody: ${d.why}.`, vouch) : d.winner && h('section.gap', {}, h('h2', {}, `${person(d.players[d.winner])} won for ${SIDE[d.winner]}`),
+    const result = d.stage === 'void' ? h('p.error', {}, d.why === NOBODY ? 'Neither debater came in time, so nobody won and both are out of the tournament.' : d.why === MISSED ? 'You both came, but never at the same time, and neither of you was here at the end. Nobody won, and the tournament stopped here.' : d.why === STOPPED ? 'The tournament stopped before this match began, so it won’t be played.' : `This round was stopped and counts for nobody: ${d.why}.`, vouch) : d.winner && h('section.gap', {}, h('h2', {}, `${person(d.players[d.winner])} won for ${SIDE[d.winner]}`),
       d.ballot ? [h('p', {}, `Pro ${d.ballot.points.pro}, Con ${d.ballot.points.con}. Judge: ${person(d.judge)}.`), h('p.speech', {}, d.ballot.reason)]
-        : h('p', {}, { time: 'The other side’s time ran out.', resigned: 'The other side resigned.', absent: 'The other side never came.' }[d.decided]),
+        : h('p', {}, { time: 'The other side’s time ran out.', resigned: 'The other side resigned.', absent: 'The other side wasn’t there in time.' }[d.decided]),
       vouch, h('p.soft', {}, d.public ? 'The result is public. The speeches and this reason are not.' : 'Nothing about this debate is public.'));
     const main = h('div.stack', {}, result, h('section', {}, d.turns.map((t) => h(`article.turn.${t.side}`, {},
       h('h3', {}, `${SIDE[t.side]} ${t.name}${t.kind === 'speech' ? '' : `, ${t.kind}`}`),
@@ -298,7 +298,7 @@ export async function tournament(id, alive) {
     if (t.stage === 'invalid') return page.replaceChildren(h('h1', {}, 'This record is frozen'), h('p.error', {}, t.error));
     compare(t);
     page.replaceChildren(...(wrong.hidden ? [] : [wrong]), h('div.gap', {}, h('p.small.soft', {}, 'Private tournament'), h('h1', {}, t.name), h('p', {}, `${t.motion}. Run by ${t.organizer}; ${t.judge === 'computer' ? 'the computer judges' : `${t.organizer} judges`}.`),
-      t.stage === 'stopped' && h('p', {}, h('strong', {}, `The tournament stopped here, without a champion. ${t.stopped.join(' and ')} both came to their match, but never at the same time.`)),
+      t.stage === 'stopped' && h('p', {}, h('strong', {}, `The tournament stopped here, without a champion. ${t.stopped.join(' and ')} both came to their match, but never at the same time, and neither was there at the end.`)),
       t.stage === 'complete' && h('p', {}, h('strong', {}, t.champion ? `${t.champion} won the tournament.` : 'The tournament ended without a champion, because nobody came to play for it.')), t.stage === 'registration' && invitations(t.codes),
       t.stage === 'registration' && h('div.row', {}, t.role === 'organizer' && t.judge === 'computer' && !t.entrants.includes(me()) && button('Enter it yourself', async () => { await act(t, 'join', {}, t.codes.entrant, newest); await refresh(); }),
         t.role === 'organizer' && t.entrants.length > 1 && button('Close entries and draw', async () => { if (confirm(`Close with ${t.entrants.length} entrants? Nobody can enter after this.`)) { await close(t); await refresh(); } }, 'action'))),

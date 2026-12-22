@@ -756,6 +756,37 @@ def test_debaters_who_miss_each_other_stop_the_tournament(app):
     assert not said["waiting"]["agrees"] and not said["playing"]["agrees"]
 
 
+@pytest.mark.parametrize("stays", ["a", "b"])
+def test_whoever_is_still_there_at_the_end_goes_through(app, stays):
+    org, who, t, v = bracket(app)
+    left, (m, m2), live = "b" if stays == "a" else "a", v["rounds"][0]["matches"], app.state.live
+    d = rules.match_debate(t, m["id"])
+    came(app, t, m, m[left])                                                # opened it, and left
+    assert who[m[stays]].get(f"/api/debates/{d}")["stage"] == "round"
+    out_of_time(app, d)
+    v = org.get(f"/api/tournaments/{t}")
+    assert v["stage"] == "round" and v["rounds"][0]["matches"][0]["winner"] == m[stays]
+    assert app.state.store.state(d)["decided"] == "absent" and checked_bracket(org, t, [m])["stage"] == "round"
+
+
+def test_a_player_isnt_gone_because_the_server_was(app):
+    org, who, t, v = bracket(app)
+    m, live = v["rounds"][0]["matches"][0], app.state.live
+    d = rules.match_debate(t, m["id"])
+    came(app, t, m, m["b"])
+    who[m["a"]].get(f"/api/debates/{d}")
+    now = live.clock.now()
+    live.r.zadd("arena:unmet", {d: now - 60_000})
+    live.r.set("arena:beat", now - 60_000)                                  # it slept for a minute, over the deadline
+    live.r.delete(f"arena:here:{d}:{m['a']}")
+    live.watch()
+    live.sweep()
+    assert app.state.store.state(d)["stage"] == "round" and live.meet_by(d) >= now + 30_000
+    who[m["a"]].get(f"/api/debates/{d}")                                    # their page asks again
+    out_of_time(app, d)
+    assert app.state.store.state(d)["winner"] == "pro"
+
+
 def test_a_tournament_stops_only_if_a_match_was_missed(app, monkeypatch):
     org, who, t, v = bracket(app)
     store, (m1, m2) = app.state.store, v["rounds"][0]["matches"]

@@ -108,13 +108,17 @@ class Live:
                 self.kick(st["tournament"])
 
     def _unmet(self, n: str, st: dict) -> None:
-        """A tournament can't wait for ever. A match that hasn't started ten minutes after it opened goes to whoever came
-        for it. If nobody did, both are out. If both did, but never together, the whole tournament stops there."""
+        """A tournament can't wait for ever. A match that hasn't started ten minutes after it opened goes to whoever is
+        there then. If neither is, it goes to the one who came for it. If nobody did, both are out. If both did, and both
+        left again, the whole tournament stops there."""
         now = self.clock.now()
         self.r.zadd(f"{self.p}unmet", {n: now + NO_SHOW * 1000}, nx=True)
         if now < (self.meet_by(n) or 0):
             return
-        came = [s for s in rules.SIDES if self.r.exists(f"{self.p}came:{n}:{st['players'][s]}")]
+        there, came = ([s for s in rules.SIDES if self.r.exists(f"{self.p}{what}:{n}:{st['players'][s]}")] for what in ("here", "came"))
+        if len(there) == 2:
+            return                                  # the second came just now: the next look starts the round
+        came = there or came
         try:
             if len(came) == 1:
                 self.store.server_event(n, "forfeit", {"side": rules.other(came[0]), "why": "absent"})
@@ -202,7 +206,8 @@ class Live:
                 self.clock.shift(n, now - int(last))
                 self.changed(n)
             for n in self.r.zrange(f"{self.p}unmet", 0, -1):
-                self.r.zincrby(f"{self.p}unmet", now - int(last), n)
+                # Pages need a moment to say they are there again, or a wait that ends now would count them as gone.
+                self.r.zadd(f"{self.p}unmet", {n: max(int(self.r.zscore(f"{self.p}unmet", n) or 0) + now - int(last), now + 30_000)}, xx=True)
         for n in self.clock.ripe():
             before, c = self.clock.get(n), self.clock.tick(n)
             if not c or not c.get("running"):

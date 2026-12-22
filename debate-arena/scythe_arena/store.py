@@ -259,6 +259,11 @@ class Store:
     def unsealed(self, log: str, blob: bytes):
         return unseal(self._key(log), blob, f"live/{log}")
 
+    def _kept_for_a_match(self, log: str) -> bool:
+        """Whether a running tournament may need this id. Anyone in it can work out its matches' ids, and people choose the
+        ids of the debates they create, so one could otherwise take a match's place before it opens."""
+        return any(log in rules.match_ids(r["id"]) for r in self.all("SELECT id FROM logs WHERE kind='tournament' AND active=1"))
+
     def member(self, log: str, handle: str):
         return self.one("SELECT 1 FROM members WHERE log=? AND handle=?", log, handle)
 
@@ -272,6 +277,7 @@ class Store:
             row = self.one("SELECT kind FROM logs WHERE id=?", log)
             if kind:
                 rules.need(row is None, "that record exists")
+                rules.need(tournament or not self._kept_for_a_match(log), "that id is kept for a tournament's match")
                 lkey, wrapped = self.keys.new_log_key(log)
                 self.db.execute("INSERT INTO logs(id, kind, wrapped, tournament) VALUES(?,?,?,?)", (log, kind, wrapped, tournament))
                 events = []
@@ -304,6 +310,8 @@ class Store:
                     raise rules.Broken(wrong)
             if kind == "tournament" and core["kind"] == "rematch":
                 rules.need(self.frozen(core["body"]["debate"]), "only a match that can't be finished is debated again")
+                m = next(m for r in st["rounds"] for m in r["matches"] if m["id"] == core["body"]["match"])
+                rules.need(m["again"] <= rules.REMATCHES, f"a match can be debated again {rules.REMATCHES} times at most")
                 self.db.execute("UPDATE logs SET active=0 WHERE id=?", (core["body"]["debate"],))
             by = core["by"]
             seats = list(st["players"].values()) if kind == "debate" and seq == 0 else []

@@ -120,7 +120,8 @@ def chain_errors(log: str, events: list[dict], authority: str, trusted: int = 0)
             seen.setdefault(e["core"]["by"], e["key"])
             continue
         c = e.get("core", {})
-        if set(c) - {"seen"} != CORE or c["v"] != (2 if "seen" in c else 1) or c["log"] != log or c["seq"] != n or c["prev"] != prev:
+        # Python takes true for 1, and the browser's checker doesn't. A record numbered with one couldn't be read back.
+        if set(c) - {"seen"} != CORE or not (type(c["v"]) is type(c["seq"]) is int) or c["v"] != (2 if "seen" in c else 1) or c["log"] != log or c["seq"] != n or c["prev"] != prev:
             return f"event {n} doesn't follow the one before it"
         by = c["by"]
         want = authority if by == SERVER or is_computer(by) else seen.setdefault(by, e["key"])
@@ -204,7 +205,7 @@ def apply_debate(st: dict, e: dict) -> dict:
         elif kind == "turn":
             due = st["due"]
             need(by == due["who"], f"it is {due['who']}'s turn")
-            need(b["slot"] == due["slot"] and isinstance(b["segments"], list), "that isn't the speech that is due")
+            need(type(b["slot"]) is int and b["slot"] == due["slot"] and isinstance(b["segments"], list), "that isn't the speech that is due")
             need(set(e["clock"]) == {"prep", "speech"} and all(_int(x, 0, 10**8) for x in e["clock"].values()), "a turn has its time")
             st = {**st, "slot": b["slot"] + 1,
                   "turns": st["turns"] + [{"slot": b["slot"], "side": due["side"], "by": by, "segments": b["segments"], "at": e["at"], "clock": e["clock"]}]}
@@ -438,6 +439,14 @@ def playable(st: dict) -> list[dict]:
 def match_debate(tournament: str, match: str, again: int = 0) -> str:
     """A match's debate has a fixed id, so a match can never be given two. A rematch, which the organizer signs for, has its own."""
     return hashlib.sha256(f"arena/match\n{tournament}\n{match}{f'#{again}' if again else ''}".encode()).hexdigest()[:32]
+
+
+REMATCHES = 9                       # the most the server lets one match have, so that every id a tournament may need is known
+
+
+def match_ids(tournament: str) -> set[str]:
+    """Every id a match of this tournament could have, whatever its size, rematches too."""
+    return {match_debate(tournament, f"r{size}-m{i + 1}", again) for size in (2, 4, 8, 16, 32, 64) for i in range(size // 2) for again in range(REMATCHES + 1)}
 
 
 def debate_of(tournament: str, m: dict) -> str:

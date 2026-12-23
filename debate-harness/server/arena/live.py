@@ -11,7 +11,8 @@ sent in short pieces (POST …/mic) that Whisper turns into text phrase by phras
 voiced here by Kokoro, a sentence at a time, and played by the browser, which says when each sentence starts
 (POST …/played): that is how the round measures how long listeners waited in silence.
 
-One round runs at a time: the models and voices share one GPU.
+One round runs at a time: the models and voices share one GPU. A server whose models are hosted may run a few
+(DEBATE_ROUNDS_HERE).
 
 A round that costs money (hosted models, a hosted voice), or that runs on a worker, is careful with it. It keeps a
 ledger of what it spends (ledger.py) and ends or pauses at a limit. It pauses when no page has followed it for a minute
@@ -73,14 +74,33 @@ def current() -> "Round | None":
     return next((r for r in _rounds.values() if not r.finished), None)
 
 
+def _room() -> None:
+    """Refuse another round while as many run here as may."""
+    running = [r for r in _rounds.values() if not r.finished]
+    if len(running) >= settings.ROUNDS_HERE:
+        raise Busy(running[0].id)
+
+
+def discard(id: str) -> bool:
+    """Stop a round if it runs here, and drop what this process keeps of it. False if it hasn't stopped yet."""
+    r = get(id)
+    if r and not r.finished:
+        r.stop()
+        r.thread.join(10)
+        if r.thread.is_alive():
+            return False
+    memory.Memory(id).forget()
+    _rounds.pop(id, None)
+    return True
+
+
 def get(id: str) -> "Round | None":
     return _rounds.get(id)
 
 
 def start(body, cards: list[dict], card_set: str | None, owner: int | None = None) -> "Round":
     with _lock:
-        if (r := current()):
-            raise Busy(r.id)
+        _room()
         r = _keep(Round(store.new_id(body.motion), body, cards, card_set, owner=owner))
         r.memory.begin({"body": body.dict(), "cards": cards, "card_set": card_set, "owner": owner})
     r.thread.start()
@@ -92,8 +112,7 @@ def resume(id: str) -> "Round":
     from .schemas import DebateIn
     store.check(id)                                 # only ids this server makes
     with _lock:
-        if (r := current()):
-            raise Busy(r.id)
+        _room()
         saved = None if store.over(id) else memory.Memory(id).load()
         if saved is None:
             raise store.NotFound(id)
@@ -220,6 +239,12 @@ def ear():
     return _voices["ear"]
 
 
+def allowed(segment) -> int:
+    """How long one part of a round may take, in seconds, at a speaking pace: its words, or all its questions and answers."""
+    words = getattr(segment, "words", None) or segment.exchanges * (segment.question_words + segment.answer_words)
+    return round(words / SPEAKING)
+
+
 def card_view(c: dict) -> dict:
     return {k: c.get(k) for k in ("id", "title", "cite", "url", "text")}
 
@@ -257,6 +282,7 @@ class Round:
         self.ahead: dict | None = None      # the last turn a model finished: when it should have begun to be heard
         self.play_end = 0.0                 # when all that is finished should have been heard (or read)
         self.turn_opened = self.mic_at = 0.0
+        self.took = 0.0                     # how long the last person's turn was open
         self.now: str | None = None         # the turn being taken
         self.result: dict | None = None
         self.answers: queue.Queue = queue.Queue()
@@ -430,7 +456,7 @@ class Round:
     def _event(self, kind: str, x: Any):
         if kind == "start":
             self.result = x
-            x.update(id=self.id, card_set=self.card_set, person=sorted(self.persons))
+            x.update(id=self.id, card_set=self.card_set, person=sorted(self.persons), started=self.events[0]["at"])
             fmt = FORMATS[self.body.format]
             again = {"items": [public(e) for e in x["transcript"] + x["ballots"]] + [n for n in x["notes"] if self._may_see(n)]} if self.resumed else {}
             self.emit("resumed" if self.resumed else "start", **again, motion=x["motion"], format=fmt.name, format_title=fmt.title, seats=x["seats"],
@@ -460,6 +486,9 @@ class Round:
             if kind == "ballot" and self.speak and x.get("winner"):
                 self._say(f"{x['judge'].split(':')[-1]} votes {x['winner'].upper()}. {x.get('reason', '')}", "", "verdict")
             if kind in ("speech", "question", "answer"):
+                x["limit_s"] = allowed(FORMATS[self.body.format].segments[x["segment"]])
+                if self.labels.get(x["seat"]) == "human":
+                    x["open_s"] = round(self.took, 1)
                 self._written(x)
             self.ledger.flush()
             self.result["usage"] = self._used()
@@ -611,6 +640,7 @@ class Round:
         if said is None and self.resting and not self.stopping:
             raise Cancelled(self.resting)
         self.last_end = time.time()                 # silence from here on is the machine's
+        self.took = self.last_end - self.turn_opened
         if said is None:                            # stopped
             self.stopping = True
             return "(the round was stopped)"
@@ -651,6 +681,7 @@ class Round:
             if self.speak and any(not p.get("silent") for p in self.parts.values()):
                 self.result["voice"] = self._recording()
             self.result["over"] = True              # nothing left to resume
+            self.result["ended"] = round(time.time(), 3)
             self.result["usage"] = self._used()
             store.save(self.result, owner=self.owner)
         self.state = "stopped" if self.stopping else "error" if (self.result or {}).get("error") else "done"

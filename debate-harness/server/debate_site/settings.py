@@ -16,7 +16,7 @@ debater's own computer, next to Ollama and the voices, and answers only to local
                         page offers, and may be a stronger model than the debaters
   DEBATE_MAX_TOKENS     the most a hosted model may write in one turn (1500)
   DEBATE_KEEP_ALIVE     how long Ollama keeps it loaded between turns and rounds (30m)
-  ALLOWED_HOSTS         comma-separated (localhost, 127.0.0.1, [::1])
+  ALLOWED_HOSTS         comma-separated (localhost, 127.0.0.1, [::1], and SCYTHE_HOSTNAME, which Scythe's deploy sets)
   DEBATE_REDIS_URL      where live rounds are kept so they can be resumed (redis://127.0.0.1:6379/0); empty for nowhere
   DATABASE_URL          postgres://user:password@host:5432/name (or sqlite:///path): rounds go in the database
   DEBATE_STORE          files (runs/*.json) or db: db when DATABASE_URL is set
@@ -29,19 +29,25 @@ debater's own computer, next to Ollama and the voices, and answers only to local
   DEBATE_REDIS_TIMEOUT  how long one Redis call may take before it's given up (10 seconds)
   DEBATE_REDIS_PREFIX   the start of this server's Redis keys: the same on every server that shares the work
   DEBATE_TTS            who voices the models' turns: local (Kokoro, Apple silicon), google (see speech_google.py),
-                        or demo (a hum, no keys)
-  DEBATE_STT            who writes down a person's spoken turn: local (Whisper, Apple silicon), google, or demo
+                        demo (a hum, no keys), or none (teams' rounds are then text only)
+  DEBATE_STT            who writes down a person's spoken turn: local (Whisper, Apple silicon), google, demo, or none
   DEBATE_CLIENT_IP_HEADER  the header the platform's edge puts each caller's address in, such as Fly-Client-IP on
                         Fly, for rate limits; only set it behind an edge that always writes it. Unset: the socket's peer
   DEBATE_RUN_ROUNDS     here (one at a time, in this server: the local default) or workers: web servers only hand
                         rounds to workers (python manage.py debate_worker) through Redis, and any number of each
                         may run. Workers need Redis, and a database and storage (DEBATE_S3_BUCKET) they all share
+  DEBATE_ROUNDS_HERE    without workers: how many rounds this server runs at once (1: they share one GPU). More only
+                        makes sense when the models and voices are hosted
   DEBATE_MAX_ROUNDS     with workers: the most rounds running at once, on all of them (200); the rest wait in line
   DEBATE_WORKER_ROUNDS  the most one worker runs at once (25)
   DEBATE_LEASE_S        how long a worker may go unheard before its rounds go to another (15)
   DEBATE_ACCOUNTS       1: people make accounts and sign in (accounts/, modelled on Scythe's): every call needs a
                         bearer token from signing in, and each person sees only their own rounds. Needs DATABASE_URL.
                         Off (the local default), the server is for one person, as above
+  DEBATE_TEAM_TOKEN     the token Scythe's team servers share with this one: their members then take practice rounds
+                        here with tickets their own team signs, and no account (arena/teams.py). Needs DEBATE_ACCOUNTS
+  DEBATE_TEAM_ORIGINS   a pattern for the teams' pages' origins; by default https://scythe-team-<name>.SCYTHE_DOMAIN
+  DEBATE_TEAM_KEEP_DAYS days until a team's round that was neither saved nor let go is discarded (2)
   DEBATE_SIGNUP         with accounts: open (anyone may make one) or invite (only with a code: manage.py create_invite)
   DEBATE_TOKEN_DAYS     how long a sign-in lasts (30)
   DEBATE_FIELD_KEY      the key emails are encrypted under (Fernet); derived from SECRET_KEY if not set
@@ -67,6 +73,7 @@ debater's own computer, next to Ollama and the voices, and answers only to local
   DEBUG                 1 for Django's debug pages
 """
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -90,11 +97,13 @@ def env_list(name: str, default: list[str]) -> list[str]:
 
 DEBUG = env_bool("DEBUG", False)
 SECRET_KEY = env("SECRET_KEY") or "local-only: no sessions, no cookies, nothing signed"
-ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", ["localhost", "127.0.0.1", "[::1]", "testserver"])
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", ["localhost", "127.0.0.1", "[::1]", "testserver", *env_list("SCYTHE_HOSTNAME", [])])
 
 INSTALLED_APPS = ["django.contrib.auth", "django.contrib.contenttypes", "ninja", "accounts", "arena"]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [
+    "debate_site.edge.health",
+    "debate_site.edge.origins",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -114,7 +123,9 @@ def database(url: str) -> dict:
         return {}
     u = urlsplit(url)
     if u.scheme == "sqlite":
-        return {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": url.split("sqlite:///", 1)[1]}}
+        return {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": url.split("sqlite:///", 1)[1],
+                            # Rounds save from their own threads: wait for one another rather than fail.
+                            "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE", "init_command": "PRAGMA journal_mode=WAL"}}}
     if u.scheme in ("postgres", "postgresql"):
         options = {k: v[-1] for k, v in parse_qs(u.query).items()}         # sslmode=require, and the like
         return {"default": {"ENGINE": "django.db.backends.postgresql", "NAME": u.path.lstrip("/"),
@@ -171,6 +182,7 @@ KEEP_ALIVE = env("DEBATE_KEEP_ALIVE", "30m")
 RUN_ROUNDS = env("DEBATE_RUN_ROUNDS", "here")
 if RUN_ROUNDS not in ("here", "workers"):
     raise ValueError(f"DEBATE_RUN_ROUNDS should be here or workers, not {RUN_ROUNDS}")
+ROUNDS_HERE = int(env("DEBATE_ROUNDS_HERE", "1"))
 MAX_ROUNDS = int(env("DEBATE_MAX_ROUNDS", "200"))
 WORKER_ROUNDS = int(env("DEBATE_WORKER_ROUNDS", "25"))
 LEASE_S = float(env("DEBATE_LEASE_S", "15"))
@@ -179,6 +191,12 @@ if ACCOUNTS and not DATABASES:
     raise ValueError("accounts (DEBATE_ACCOUNTS=1) need a database: set DATABASE_URL")
 if ACCOUNTS and not env("SECRET_KEY"):
     raise ValueError("accounts (DEBATE_ACCOUNTS=1) need SECRET_KEY: emails are looked up by digests made with it, so set it once and keep it")
+TEAM_TOKEN = env("DEBATE_TEAM_TOKEN")
+if TEAM_TOKEN and not ACCOUNTS:
+    raise ValueError("teams (DEBATE_TEAM_TOKEN) need accounts on (DEBATE_ACCOUNTS=1), so that each member's rounds are their own")
+TEAM_ORIGINS = env("DEBATE_TEAM_ORIGINS") or (rf"https://scythe-team-[a-z0-9-]+\.{re.escape(env('SCYTHE_DOMAIN') or 'fly.dev')}"
+                                              + (r"|http://(localhost|127\.0\.0\.1):\d+" if DEBUG else ""))
+TEAM_KEEP_DAYS = int(env("DEBATE_TEAM_KEEP_DAYS", "2"))
 SIGNUP = env("DEBATE_SIGNUP", "open")
 if SIGNUP not in ("open", "invite"):
     raise ValueError(f"DEBATE_SIGNUP should be open or invite, not {SIGNUP}")
@@ -199,7 +217,8 @@ AWAY_S = float(env("DEBATE_AWAY_S", "60"))
 TURN_S = float(env("DEBATE_TURN_MINUTES", "15")) * 60
 PACE = env_bool("DEBATE_PACE", True)
 TTS = env("DEBATE_TTS", "local")
-CLIENT_IP_HEADER = "HTTP_" + env("DEBATE_CLIENT_IP_HEADER").upper().replace("-", "_") if env("DEBATE_CLIENT_IP_HEADER") else ""
+_ip = env("DEBATE_CLIENT_IP_HEADER") or env("SCYTHE_CLIENT_IP_HEADER")          # the second is what Scythe's deploy sets
+CLIENT_IP_HEADER = "HTTP_" + _ip.upper().replace("-", "_") if _ip else ""
 STT = env("DEBATE_STT", "local")
 TTS_PRICE = float(env("DEBATE_TTS_PRICE", "16" if TTS == "google" else "0"))         # Neural2's, 2026-12-21
 STT_PRICE = float(env("DEBATE_STT_PRICE", "0.024" if STT == "google" else "0"))      # v1, without data logging

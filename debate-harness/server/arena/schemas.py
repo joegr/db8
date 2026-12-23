@@ -10,7 +10,7 @@ Spec = Field(min_length=1, max_length=120)
 
 
 class DebateIn(Schema):
-    motion: str = Field(min_length=3, max_length=300)
+    motion: str = Field(min_length=3, max_length=1000)
     format: str = "ld"
     pro: list[str] = Field(min_length=1, max_length=2)       # per seat: "human", or a model from GET /api/models
     con: list[str] = Field(min_length=1, max_length=2)
@@ -30,6 +30,29 @@ class DebateIn(Schema):
         if v not in FORMATS:
             raise ValueError(f"no format {v!r}: one of {', '.join(FORMATS)}")
         return v
+
+
+class TeamCard(Schema):
+    """A card as a team's server sends it: its words exactly, since every quote in the round is checked against them."""
+    id: int = Field(ge=1)
+    title: str = Field("", max_length=4_000)
+    cite: str = Field("", max_length=4_000)
+    text: str = Field(min_length=1, max_length=100_000)
+    file: str | None = Field(None, max_length=300)           # "Aff …" or "Neg …" says whose card it is
+    block: str | None = Field(None, max_length=300)
+
+
+class TeamRoundIn(Schema):
+    motion: str = Field(min_length=3, max_length=1000)
+    format: str = "ld"
+    side: Literal["pro", "con"]                              # the member's; the other is this server's model
+    first: Literal["pro", "con"] = "pro"
+    judge: bool = False
+    speak: bool = True
+    listen: bool = True
+    cards: list[TeamCard] = Field(default_factory=list, max_length=60)
+
+    known_format = field_validator("format")(DebateIn.known_format.__func__)
 
 
 class AnswerIn(Schema):

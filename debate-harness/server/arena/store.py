@@ -142,6 +142,22 @@ def owner_of(id: str) -> int | None:
     return got[0]
 
 
+def forget(id: str) -> None:
+    """One round: its row or files, sentences, recording and captions. What was spent stays in the ledger, without the
+    round's id, which has its motion in it."""
+    drop_sentences(id)
+    for name in (recording(id), captions(id)):
+        if name:
+            default_storage.delete(name)
+    if _db():
+        from .models import Round, Spend
+        Round.objects.filter(id=id).delete()
+        Spend.objects.filter(round=id).update(round="")
+    else:
+        for p in (path(id), path(id).with_suffix(".md")):
+            p.unlink(missing_ok=True)
+
+
 def forget_owner(user) -> None:
     """Everything of someone's rounds: rows, sentences, recordings and captions (closing their account). What was
     spent stays in the ledger, as nobody's."""

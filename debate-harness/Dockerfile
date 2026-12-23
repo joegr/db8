@@ -4,6 +4,7 @@
 # The command picks the part:
 #   server/start.sh web      the web tier: the page and the API, under uvicorn (any number of copies)
 #   server/start.sh worker   runs rounds from the queue in Redis (as many as the queue needs)
+#   server/start.sh alone    all of it in one process, with its data on one disk (service.toml: Scythe teams' rounds)
 #   server/start.sh setup    once per release, before the rest: the database's tables, and the bucket if asked
 # No Apple-silicon voices here: rounds speak and listen through a hosted service (DEBATE_TTS / DEBATE_STT = google)
 # or the demo one. Every setting and secret comes from the environment.
@@ -24,6 +25,6 @@ COPY debate-harness/cards ./cards
 RUN mkdir -p /data/runs && chown debate /data/runs && chmod +x server/start.sh
 ENV DEBATE_RUN_ROUNDS=workers DEBATE_MODEL= DEBATE_PRELOAD=0 DEBATE_TTS=google DEBATE_STT=google \
     DEBATE_RUNS=/data/runs PORT=8080 SCYTHE_PY=/app/scythe/scythe.py
-USER debate
+# start.sh drops to the user "debate" as soon as it has given that user the data disk, which hosts mount as root's.
 EXPOSE 8080
 CMD ["server/start.sh", "web"]

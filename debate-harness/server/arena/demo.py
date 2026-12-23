@@ -1,6 +1,6 @@
 """Demo models, for working on the page without a GPU: DEBATE_DEMO=1 adds three canned debaters and a judge that
-write their words out a few at a time, as a model streams, quoting the surveillance cards. Nothing else changes, and
-they are off unless asked for."""
+write their words out a few at a time, as a model streams, quoting the surveillance cards, or the first cards they are
+given when those aren't among them (a Scythe team's round). Nothing else changes, and they are off unless asked for."""
 import json
 import re
 import time
@@ -18,6 +18,17 @@ CON = ("Banning mass surveillance throws away a tool that keeps people safe. The
        "Courts and legislatures can watch the watchers.")
 ASK = "If oversight works, why did card [#193] say “the power to bypass the FISA Court” was granted?"
 ANSWER = "Because the law was badly written. Rewrite it; don't throw away the tool."
+
+CARD = re.compile(r"^\[#(\d+)\] [^\n]* \| [^\n]*\n([^\n]+)", re.M)
+
+
+def given(prompt: str) -> str | None:
+    """A speech from the first two cards in the prompt, when the canned speeches' own cards aren't in it."""
+    cards = CARD.findall(prompt)
+    if not cards or any(id in ("941", "193", "1011") for id, _ in cards):
+        return None
+    said = [f"Card [#{id}] says “{' '.join(text.split()[:12]).rstrip('.,;:')}”." for id, text in cards[:2]]
+    return " ".join(["Look at the evidence.", *said, "That is why my side is right."])
 
 
 class Canned(GenericFakeChatModel):
@@ -40,7 +51,7 @@ class Canned(GenericFakeChatModel):
         elif "has just asked you a question" in turn:
             text = ANSWER
         else:
-            text = PRO if self.side == "pro" else CON
+            text = given("\n\n".join(str(m.content) for m in messages)) or (PRO if self.side == "pro" else CON)
         for word in re.findall(r"\S+\s*", text):
             time.sleep(self.pace)
             yield ChatGenerationChunk(message=AIMessageChunk(content=word))

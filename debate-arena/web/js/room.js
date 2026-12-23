@@ -260,7 +260,8 @@ export async function debate(id, alive) {
   }
   let side = null;
   await refresh();
-  (async () => { while (alive() && !['complete', 'void', 'invalid'].includes(d.stage)) { try { await take(await get(`/debates/${id}?after=${d.live.version}`)); } catch { await new Promise((ok) => setTimeout(ok, 1500)); } } })();
+  const leaving = new AbortController();                  // ends the waiting request, so the arena knows at once that this page is gone
+  (async () => { while (alive() && !['complete', 'void', 'invalid'].includes(d.stage)) { try { await take(await get(`/debates/${id}?after=${d.live.version}`, leaving.signal)); } catch { await new Promise((ok) => setTimeout(ok, 1500)); } } })();
   // Ask before the time is called: if the computer running the arena was asleep, the time it lost has been given back.
   let ending = null;
   async function finish() {
@@ -268,7 +269,7 @@ export async function debate(id, alive) {
     await refresh().catch(() => {});
     if (box && time?.speechLeft() <= 0) await box.timeUp();
   }
-  const beat = setInterval(() => { if (!alive()) return clearInterval(beat); time?.draw(d.due); if (box && !ending && time?.speechLeft() <= 0 && d.due.kind === 'speech') ending = finish().finally(() => { ending = null; }); }, 200);
+  const beat = setInterval(() => { if (!alive()) { leaving.abort(); return clearInterval(beat); } time?.draw(d.due); if (box && !ending && time?.speechLeft() <= 0 && d.due.kind === 'speech') ending = finish().finally(() => { ending = null; }); }, 200);
   return page;
 }
 

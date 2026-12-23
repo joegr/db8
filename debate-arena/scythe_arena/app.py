@@ -341,16 +341,25 @@ def create_app(data: Path, library: Path | None = None, redis_url: str | None = 
         live.here(n, handle, store.state(n))
         return view(n, handle)
 
+    async def left(request: Request) -> None:
+        """Returns once the page has closed the request."""
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
     @app.get("/api/debates/{n}")
-    async def debate(n: str, after: int = -1, handle: str = Depends(me)):
+    async def debate(n: str, request: Request, after: int = -1, handle: str = Depends(me)):
         """A debate. With `after`, the version a page has, it waits up to ten seconds for a newer one, as Scythe's live
         rounds do. Having it open is what tells the clock a debater is in the room."""
         if after >= 0:
             await run_in_threadpool(enter, n, handle)
+            gone = asyncio.create_task(left(request))
             for _ in range(50):
-                if int(await app.state.wait.get(f"{live.p}ver:{n}") or 0) != after:
+                if gone.done() or int(await app.state.wait.get(f"{live.p}ver:{n}") or 0) != after:
                     break
                 await asyncio.sleep(0.2)
+            if gone.done():                                 # they closed it while it waited, so this isn't being here
+                return {}
+            gone.cancel()
         return await run_in_threadpool(enter, n, handle)
 
     @app.post("/api/debates/{n}/begin")

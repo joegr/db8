@@ -12,23 +12,23 @@ const store = (mode, fn) => new Promise((ok, no) => {
   open.onsuccess = () => { const t = open.result.transaction('me', mode), q = fn(t.objectStore('me')); t.oncomplete = () => { open.result.close(); ok(q.result); }; t.onerror = () => no(t.error); };
 });
 
-async function raw(method, path, body) {
+async function raw(method, path, body, signal) {
   let r;
   try {
-    r = await fetch('api' + path, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
+    r = await fetch('api' + path, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body), signal });
   } catch { throw new Error('The arena can’t be reached. Is it running?'); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : 'The arena couldn’t read that.'), { status: r.status, moved: data.moved });
   return data;
 }
-async function call(method, path, body) {
-  try { return await raw(method, path, body); } catch (e) {
+async function call(method, path, body, signal) {
+  try { return await raw(method, path, body, signal); } catch (e) {
     if (e.status !== 401 || !who) throw e;
     await signIn(who);                      // the session ended, or the server restarted
-    return raw(method, path, body);
+    return raw(method, path, body, signal);
   }
 }
-export const get = (path) => call('GET', path);
+export const get = (path, signal) => call('GET', path, undefined, signal);
 export const post = (path, body = {}) => call('POST', path, body);
 
 async function signIn(id) {

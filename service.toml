@@ -1,0 +1,47 @@
+# Practice rounds for Scythe's teams (debate-harness/server/arena/teams.py), as scythe-server's deploy/ runs them on any
+# host: one machine and its disk, for every team. It needs a hosted model and nothing else. Its rounds are few, short
+# and kept by the teams, so it does without the Redis, Postgres, bucket and workers of "Running at scale"
+# (debate-harness/README.md), which is how to run it for more.
+app = "scythe-practice"
+dockerfile = "debate-harness/Dockerfile"
+command = "server/start.sh alone"
+port = 8080
+health = "/healthz"
+health_key = "ok"
+# DEBATE_TEAM_TOKEN is SCYTHE_PRACTICE_TOKEN on each team. DEBATE_MODELS names the model, from any provider, such as
+#   opponent=https://host/v1?key=DEBATE_MODEL_KEY#its-model;in=0.30;out=1.20
+# and DEBATE_MODEL_KEY is the key for it.
+secrets = ["DEBATE_TEAM_TOKEN", "DEBATE_MODELS", "DEBATE_MODEL_KEY"]
+# Made once and kept: members' rounds are found by digests made with it.
+keys = ["SECRET_KEY"]
+idle = "suspend"
+start_seconds = 30
+stop_seconds = 30
+cpus = 2
+memory_mb = 1024
+
+[volume]
+name = "practice_data"
+path = "/data"
+size_gb = 1
+
+# Each open page holds one request, its round's live feed.
+[requests]
+soft = 200
+hard = 400
+
+[env]
+DATABASE_URL = "sqlite:////data/rounds.sqlite3"
+DEBATE_ACCOUNTS = "1"
+DEBATE_SIGNUP = "invite"
+DEBATE_REDIS_URL = ""
+DEBATE_RUN_ROUNDS = "here"
+DEBATE_ROUNDS_HERE = "12"
+# Without Redis a round left alone ends instead of pausing, so a phone that locks its screen gets a few minutes.
+DEBATE_AWAY_S = "300"
+# Text only until a voice is set up: "google" for both, with GOOGLE_APPLICATION_CREDENTIALS_JSON as a secret.
+DEBATE_TTS = "none"
+DEBATE_STT = "none"
+DEBATE_USD_PER_ROUND = "0.50"
+DEBATE_USD_PER_DAY_EACH = "2"
+DEBATE_USD_PER_DAY = "20"

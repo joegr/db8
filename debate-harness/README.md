@@ -203,6 +203,19 @@ One round runs at a time, because the models and voices share the GPU. The model
 
 **Tests:** `cd server && ../.venv/bin/python -m pytest -q tests`. Those for resuming start a Redis of their own, and one kills a server mid-speech; they're skipped if Redis isn't installed.
 
+## Practice rounds for Scythe teams
+
+With `DEBATE_TEAM_TOKEN` set, the server also takes rounds from [Scythe](https://github.com/joegr/scythe-web) teams, whose members debate a model from their team's own cards on Scythe's pages (`server/arena/teams.py`).
+
+- **No accounts here.** A team's server signs a ticket for each member with the shared token. One kind, which only the team's server holds, starts, reads and deletes rounds. The other, which the member's browser holds, follows one round and takes turns in it.
+- **The cards come with the round** and stay with it. They are in no card set, and no one else's round sees them.
+- **Nothing is kept for long.** The team's server deletes a round here once it's saved in the team's record or let go. One that is neither goes after `DEBATE_TEAM_KEEP_DAYS` (2).
+- **The model** is the first in `DEBATE_MODELS`, and the judge the first in `DEBATE_JUDGE_MODELS`. With `DEBATE_TTS=none` and `DEBATE_STT=none`, rounds are text only.
+
+`service.toml`, at the top of this repo, is what Scythe's deploy reads: one machine with SQLite on its own disk, up to `DEBATE_ROUNDS_HERE` (12) rounds at once, no Redis, Postgres or bucket. `server/start.sh alone` is that machine's command: it brings the tables up to date, then serves. Its spending limits need the model's prices in `DEBATE_MODELS`.
+
+**Settings:** `DEBATE_TEAM_TOKEN` (needs `DEBATE_ACCOUNTS=1`), `DEBATE_TEAM_ORIGINS` (a pattern for the teams' addresses; by default `https://scythe-team-<name>.<SCYTHE_DOMAIN>`), `DEBATE_TEAM_KEEP_DAYS`, `DEBATE_ROUNDS_HERE`.
+
 ## Running at scale
 
 The same server also runs as a public service: hundreds of rounds at once, any model provider, hosted voices, and accounts. Nothing in it is tied to one cloud. It needs Postgres, Redis (core commands only, not a cluster) and, with more than one machine, an S3-compatible bucket.

@@ -77,22 +77,24 @@ def _pool(body: DebateIn) -> list[dict]:
 
 @router.post("/debates", response={201: dict})
 async def start(request: HttpRequest, body: DebateIn):
-    who = owner(request)
+    return Status(201, await off(lambda: begin(request, body, _pool(body), body.cards)))
 
-    def begin():
-        if settings.ACCOUNTS:
-            limits.limit(request, "start")
-        _affordable(who)
-        if settings.ACCOUNTS:
-            quotas.start(request.user)
-        try:
-            if workers():
-                return gateway.start(body, _pool(body), body.cards, owner=who)
-            return live.start(body, _pool(body), body.cards, owner=who).summary()
-        except Exception:
-            quotas.give_back(request.user if settings.ACCOUNTS else None)
-            raise
-    return Status(201, await off(begin))
+
+def begin(request: HttpRequest, body: DebateIn, pool: list[dict], card_set: str | None) -> dict:
+    """Start a round with the cards in `pool`, for whoever asks, within what they may use and spend."""
+    who = owner(request)
+    if settings.ACCOUNTS:
+        limits.limit(request, "start")
+    _affordable(who)
+    if settings.ACCOUNTS:
+        quotas.start(request.user)
+    try:
+        if workers():
+            return gateway.start(body, pool, card_set, owner=who)
+        return live.start(body, pool, card_set, owner=who).summary()
+    except Exception:
+        quotas.give_back(request.user if settings.ACCOUNTS else None)
+        raise
 
 
 def _affordable(who: int | None) -> None:
@@ -173,6 +175,22 @@ def _finish_one(id: str, out: dict, tokens: bool) -> dict:
         except HttpError:
             out["card_texts"] = []
     return out
+
+
+@router.delete("/debates/{id}", response={204: None})
+async def discard(request: HttpRequest, id: str):
+    """Forget a round for good: its words, cards and sound. One still going is stopped first."""
+    def go():
+        _mine(request, id)
+        if workers():
+            if gateway.one(id):
+                gateway.stop(id)
+                raise HttpError(409, "The round is stopping. Try again in a moment.")
+        elif not live.discard(id):
+            raise HttpError(409, "The round is stopping. Try again in a moment.")
+        store.forget(id)
+    await off(go)
+    return Status(204, None)
 
 
 @router.get("/debates/{id}/recording")

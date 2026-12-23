@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import json
 import random
@@ -875,6 +876,44 @@ def test_whoever_came_wins_an_unmet_match(app):
     v = org.get(f"/api/tournaments/{t}")
     assert v["champion"] == m["b"] and "unplayed" not in v["rounds"][0]["matches"][0]
     assert came.get(f"/api/debates/{d}")["decided"] == "absent"
+
+
+def test_a_page_that_closed_while_waiting_no_longer_counts_as_here(app, monkeypatch):
+    org, ps, t, code = tournament(app, ["ann", "bob"])
+    assert all(p.join(code).status_code == 200 for p in ps)
+    close(app, org, t)
+    d = next(x["id"] for x in ps[0].get("/api/debates") if x["kind"] == "debate")
+    live, seen = app.state.live, []
+    monkeypatch.setattr(live, "here", lambda n, who, st: seen.append(who))
+
+    class Versions:                                                         # the server's own watcher, made when it starts
+        async def get(self, key):
+            await asyncio.sleep(0.05)
+            return 0
+    app.state.wait = Versions()
+
+    def wait(leaves):
+        """A page's waiting request, straight to the app, with or without the connection closing behind it."""
+        asked = []
+
+        async def receive():
+            if not asked:
+                asked.append(1)
+                return {"type": "http.request", "body": b"", "more_body": False}
+            if not leaves:
+                await asyncio.sleep(60)
+            return {"type": "http.disconnect"}
+
+        async def send(m):
+            pass
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http", "path": f"/api/debates/{d}", "raw_path": f"/api/debates/{d}".encode(),
+                 "root_path": "", "query_string": b"after=99999", "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+                 "headers": [(b"host", b"testserver"), (b"authorization", ps[0].http.headers["Authorization"].encode())]}
+        seen.clear()
+        asyncio.run(app(scope, receive, send))
+        return len(seen)
+    assert wait(leaves=False) == 2                                          # when it asked, and when it was answered
+    assert wait(leaves=True) == 1                                           # only when it asked
 
 
 def test_a_match_that_starts_is_not_called_off_and_lost_time_is_given_back(app):

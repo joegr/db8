@@ -12,7 +12,7 @@ from accounts import api as accounts_api
 from accounts.limits import Throttled
 
 from .auth import need_person
-from .routers import cards, catalog, debates
+from .routers import cards, catalog, debates, team
 
 log = logging.getLogger("arena.api")
 
@@ -62,7 +62,7 @@ def refused(request, exc: ValueError):
     return api.create_response(request, {"detail": str(exc)}, status=422)
 
 
-for r in (catalog.router, cards.router, debates.router):
+for r in (catalog.router, cards.router, debates.router, team.router):
     api.add_router("", r)
 api.add_router("/auth", accounts_api.router)
 
